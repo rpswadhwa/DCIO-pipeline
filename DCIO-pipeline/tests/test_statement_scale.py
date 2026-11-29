@@ -184,3 +184,30 @@ def test_guessed_mf_takes_collective_heading(monkeypatch):  # Paychex Columbia T
     assert guessed["asset_type"] == "Common/Collective Trust Fund"
     assert printed["asset_type"] == "Mutual Fund"      # printed on the row: never changed
     assert real_mf["asset_type"] == "Mutual Fund"
+
+
+_SOUTHWEST_NOTE = [(16, """NOTE 3 - FAIR VALUE MEASUREMENTS (in thousands)
+Registered investment companies 2,258,639 2,010,112
+Common stock 1,234,000 1,100,000
+""", 1000)]
+
+
+def test_blank_rows_add_up_to_printed_type_total():  # Southwest Airlines (2026-11-29)
+    import src.statement_headings as m
+    rows = [{"investment_description": d, "current_value": v, "asset_type": t} for d, v, t in [
+        ("Dodge & Cox Stock Fund", "1500000000", ""),
+        ("Vanguard Short-Term Investment Grade", "600000000", ""),
+        ("Morgan Stanley Liquidity", "158639000", ""),
+        ("Southwest Airlines Co. stock", "1234000000", "Common Stock"),
+        ("Some trust fund", "777000000", "")]]
+    ch = m.fit_type_totals(rows, m.type_totals_from(_SOUTHWEST_NOTE))
+    assert len(ch) == 3
+    assert [r["asset_type"] for r in rows] == ["Mutual Fund"] * 3 + ["Common Stock", ""]
+
+
+def test_ambiguous_fit_stays_blank():
+    import src.statement_headings as m
+    rows = [{"investment_description": d, "current_value": v, "asset_type": ""} for d, v in [
+        ("A", "1000000000"), ("B", "1258639000"), ("C", "1258639000")]]  # B or C: two ways to fit
+    assert m.fit_type_totals(rows, m.type_totals_from(_SOUTHWEST_NOTE)) == []
+    assert all(r["asset_type"] == "" for r in rows)

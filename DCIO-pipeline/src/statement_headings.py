@@ -64,20 +64,104 @@ def statement_lines(text: str) -> list:
     return out
 
 
-def statement_entries(pdf_path: str, skip_pages=()) -> list:
-    """[(tokens, value in dollars, scale, type, page)] from the statements pages of one PDF."""
+def front_pages(pdf_path: str, skip_pages=(), statements_only: bool = False) -> list:
+    """[(page number, text, scale)] for the front pages (statements, notes), minus the schedule pages.
+
+    statements_only: stop at the first page after the statements pages (no notes needed), so a
+    filing with no blank rows costs only the few pages up to its statements."""
     from .text_extract import _page_values_are_in_millions, _page_values_are_in_thousands
-    entries = []
+    out, seen_stmt = [], False
     with pdfplumber.open(pdf_path) as pdf:
         for i, page in enumerate(pdf.pages[:_STMT_MAX_PAGES], start=1):
             if i in skip_pages:
                 continue
             text = page.extract_text() or ""
-            if not _STMT_TITLE.search(text[:600]):
-                continue
+            is_stmt = bool(_STMT_TITLE.search(text[:600]))
+            if statements_only and seen_stmt and not is_stmt:
+                break
+            seen_stmt = seen_stmt or is_stmt
             scale = 1e6 if _page_values_are_in_millions(text) else 1000 if _page_values_are_in_thousands(text) else 1
-            entries += [(toks, v * scale, scale, t, i) for toks, v, t in statement_lines(text)]
-    return entries
+            out.append((i, text, scale))
+    return out
+
+
+def entries_from(front: list) -> list:
+    """[(tokens, value in dollars, scale, type, page)] from the statements pages among `front`."""
+    return [(toks, v * scale, scale, t, i)
+            for i, text, scale in front if _STMT_TITLE.search(text[:600])
+            for toks, v, t in statement_lines(text)]
+
+
+def statement_entries(pdf_path: str, skip_pages=()) -> list:
+    return entries_from(front_pages(pdf_path, skip_pages))
+
+
+# (2026-11-29) Southwest Airlines and Prisma Health: the schedule prints no types and the statements
+# list no funds, but a note prints a total for each type ("Registered investment companies
+# 2,258,639"; "Mutual funds $2,318,101,655"). When the still-blank rows that make up that total,
+# after the rows already of that type, are the ONLY set of blank rows that fits any printed type
+# total, they take that type. Ambiguous or no fit: rows stay blank. Same document only.
+_TOTAL_WORD = re.compile(r"^\W*total\s+", re.I)
+_MAX_BLANK_ROWS = 80
+
+
+def type_totals_from(front: list) -> set:
+    """{(type, value in dollars, scale, page)} for each 'type label  number' line on the front pages."""
+    known = _known_types()
+    out = set()
+    for i, text, scale in front:
+        for line in text.splitlines():
+            m = _STMT_NUMBER.search(line)
+            if not m:
+                continue
+            label = _TOTAL_WORD.sub("", re.sub(r"[\$\W]+$", "", line[:m.start()]).strip(" :.-$"))
+            if not 6 <= len(label) <= 45:
+                continue
+            t = detect_asset_type_strict(label)
+            if t and t in known:
+                out.add((t, float(m.group().replace(",", "")) * scale, scale, i))
+    return out
+
+
+def _value(row) -> float:
+    try:
+        return float(str(row.get("current_value") or "").replace(",", "").replace("$", ""))
+    except ValueError:
+        return 0.0
+
+
+def fit_type_totals(rows: list, totals: set) -> list:
+    """Types the blank rows that alone close one printed type total; returns [(row, type, total, page)]."""
+    from itertools import combinations
+    blank = [r for r in rows if not r.get("asset_type") and _value(r) > 0]
+    if not blank or len(blank) > _MAX_BLANK_ROWS or not totals:
+        return []
+    vals = [_value(r) for r in blank]
+    n, all_sum = len(vals), sum(vals)
+    max_pick = 4 if n <= 40 else 3
+    fits = {}
+    for t, total, scale, pg in totals:
+        have = sum(_value(r) for r in rows if (r.get("asset_type") or "").strip().lower() == t.lower())
+        need = total - have
+        if need <= 0:
+            continue
+        if abs(all_sum - need) <= scale / 2 * (n + 1) + 1:
+            fits.setdefault((t, frozenset(range(n))), (total, pg))
+        for k in range(1, min(max_pick, n) + 1):
+            for comb in combinations(range(n), k):
+                s = sum(vals[i] for i in comb)
+                if abs(s - need) <= scale / 2 * (k + 1) + 1:
+                    fits.setdefault((t, frozenset(comb)), (total, pg))
+                if k < n and abs(all_sum - s - need) <= scale / 2 * (n - k + 1) + 1:
+                    fits.setdefault((t, frozenset(range(n)) - set(comb)), (total, pg))
+    if len(fits) != 1:
+        return []                                      # no fit, or more than one way to fit
+    (t, idx), (total, pg) = fits.popitem()
+    out = []
+    for i in sorted(idx):
+        blank[i]["asset_type"] = t
+        out.append((blank[i], t, total, pg))
+    return out
 
 
 def heading_for(name: str, value, entries: list):
@@ -159,12 +243,12 @@ def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_inf
             if not any(not r["asset_type"] or r["asset_type"].strip().lower() in _MF_TYPES for r in rows):
                 continue
             try:
-                entries = statement_entries(d["pdf"], set(pages))
+                front = front_pages(d["pdf"], set(pages),
+                                    statements_only=all(r["asset_type"] for r in rows))
             except Exception as exc:
-                print(f"    [statement_headings] {stem}: statements not read ({exc})")
+                print(f"    [statement_headings] {stem}: front pages not read ({exc})")
                 continue
-            if not entries:
-                continue
+            entries = entries_from(front)
             for row, old, new, pg in retype_rows(rows, entries,
                                                  printed=lambda r: (r["page_number"], r["row_id"]) in d["printed"]):
                 cur.execute("UPDATE investments SET asset_type = ? WHERE id = ?", (new, row["id"]))
@@ -172,5 +256,12 @@ def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_inf
                 print(f"    [statement_headings] {stem} p{row['page_number']} "
                       f"{row['investment_description'] or row['issuer_name']!r}: "
                       f"{old or 'blank'} -> {new} (listed under that heading on statements page {pg})")
+            # Then the rows still blank: do they alone add up to one printed type total?
+            for row, t, total, pg in fit_type_totals(rows, type_totals_from(front)):
+                cur.execute("UPDATE investments SET asset_type = ? WHERE id = ?", (t, row["id"]))
+                changed += 1
+                print(f"    [statement_headings] {stem} p{row['page_number']} "
+                      f"{row['investment_description'] or row['issuer_name']!r}: blank -> {t} "
+                      f"(blank rows add up to the {t} total {total:,.0f} printed on page {pg})")
         conn.commit()
     return changed
