@@ -125,3 +125,45 @@ def test_model_label_kept_when_no_printed_type():
     row = {"asset_type": "Mutual Fund", "asset_type_source": "inferred"}
     _apply_printed_type(row, {"printed_type": ""}, 18, 3, "t")
     assert row["asset_type"] == "Mutual Fund"
+
+
+_PAYCHEX_P6 = """PAYCHEX, INC. 401(k) INCENTIVE RETIREMENT PLAN
+STATEMENTS OF NET ASSETS AVAILABLE FOR BENEFITS
+In Thousands
+Investments:
+Common stock
+Paychex ESOP Stock Fund 171,534 231,016
+Annuity funds
+ClearCourse Group Variable Annuity 4,303 4,490
+Mutual funds
+Fidelity 500 Index Fund 418,798 342,832
+Glenmede Small-Cap Equity Portfolio Fund 38,271 44,695
+Total mutual funds 907,275 799,667
+Collective investment trusts
+JPM CB Large Cap Growth Fund CF-A Class 254,604 249,740
+Total collective investment trusts 1,311,183 1,188,378
+Notes receivable from participants 28,011 28,973
+"""
+
+
+def test_blank_rows_take_statement_heading(monkeypatch):  # Paychex (2026-11-29)
+    import src.llm_row_extract as m
+
+    class _Page:
+        def __init__(self, t): self.t = t
+        def extract_text(self, **k): return self.t
+
+    class _Pdf:
+        pages = [_Page("cover"), _Page(_PAYCHEX_P6), _Page("Schedule H line 4i")]
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(m.pdfplumber, "open", lambda p: _Pdf())
+    rows = [{"issuer_name": "Fidelity", "investment_description": d, "current_value": v, "asset_type": t}
+            for d, v, t in [("Fidelity 500 Index Fund", "418798000", ""),
+                            ("JPM CB Large Cap Growth Fund CF-A Class", "254604000", ""),
+                            ("ClearCourse Group Variable Annuity", "4303000", ""),   # no type heading
+                            ("Glenmede Small-Cap Equity Portfolio Fund", "38271000", "Bond"),  # typed: kept
+                            ("Fidelity 500 Index Fund", "999000", "")]]               # value differs
+    assert m._apply_statement_headings("x.pdf", [{"page_number": 3, "mapped_rows": rows}]) == 2
+    assert [r["asset_type"] for r in rows] == ["Mutual Fund", "Common/Collective Trust Fund", "", "Bond", ""]

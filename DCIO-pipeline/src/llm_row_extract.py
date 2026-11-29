@@ -381,18 +381,109 @@ def extract_investments_via_llm(
     pdf_stem = pdf_path.split("/")[-1].rsplit(".", 1)[0].replace("\\", "/").split("/")[-1]
 
     if len(page_nums) <= 1:
-        return [_process_page(pdf_path, pdf_stem, p, provider, model, plan_instructions) for p in page_nums]
-
-    with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(page_nums))) as pool:
-        futures = {
-            pool.submit(_process_page, pdf_path, pdf_stem, p, provider, model, plan_instructions): p
-            for p in page_nums
-        }
-        by_page = {futures[fut]: fut.result() for fut in futures}
-
-    pages = [by_page[p] for p in page_nums]
-    _inherit_continuation_scale(pdf_path, pages)
+        pages = [_process_page(pdf_path, pdf_stem, p, provider, model, plan_instructions) for p in page_nums]
+    else:
+        with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(page_nums))) as pool:
+            futures = {
+                pool.submit(_process_page, pdf_path, pdf_stem, p, provider, model, plan_instructions): p
+                for p in page_nums
+            }
+            by_page = {futures[fut]: fut.result() for fut in futures}
+        pages = [by_page[p] for p in page_nums]
+        _inherit_continuation_scale(pdf_path, pages)
+    try:
+        _apply_statement_headings(pdf_path, pages)
+    except Exception as e:                              # a typing aid must never fail the read
+        print(f"    [llm_row_extract] statement-heading typing skipped: {e}")
     return pages
+
+
+# (2026-11-29) Paychex 401(k): the Schedule H line 4i (p14) is one flat alphabetical list with no
+# type column and no headings, so the model left the mutual funds blank and none loaded. The
+# Statements of Net Assets (p6) of the same PDF lists every fund again, by name and value, under
+# printed headings ("Mutual funds", "Collective investment trusts"). A row still blank after every
+# page-level rule takes the heading its fund sits under on a statements page -- only when name AND
+# value match one statements line, and only for a heading that is a known type label. Never
+# overrides a type the row already has; compares pages of the same document only.
+_STMT_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{5,}(?:\.\d+)?")
+_STMT_TITLE = re.compile(r"statements?\s*of\s*net\s*assets\s*available", re.I)
+_TOTAL_LINE = re.compile(r"^\W*total\b", re.I)
+_STMT_MAX_PAGES = 40   # statements sit near the front; master-trust filings run to hundreds of pages
+_NAME_STOP = frozenset({"fund", "funds", "class", "the", "inc", "llc", "co", "and", "of", "trust",
+                        "shares", "share", "portfolio", "index"})
+
+
+def _name_tokens(text: str) -> set:
+    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if t not in _NAME_STOP and len(t) > 1}
+
+
+def _statement_entries(text: str) -> list:
+    """[(name tokens, first printed value, heading type)] for each fund line under a type heading.
+
+    The first number is the current year (statements print current year, then prior year). A
+    value-less line that is not a type label ('Annuity funds', 'Investments:') closes the section,
+    as does a 'Total ...' line, so no row inherits a heading it does not sit under."""
+    out, current = [], ""
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        nums = _STMT_NUMBER.findall(s)
+        if _TOTAL_LINE.match(s):
+            current = ""
+            continue
+        if not nums:
+            current = detect_asset_type_strict(re.sub(r"^\W+|\W+$", "", s)) or ""
+            continue
+        if current:
+            name = s[:s.find(nums[0])]
+            out.append((_name_tokens(name), float(nums[0].replace(",", "")), current))
+    return out
+
+
+def _apply_statement_headings(pdf_path: str, pages: list) -> int:
+    rows = [r for p in pages for r in (p.get("mapped_rows") or []) if not r.get("asset_type")]
+    if not rows:
+        return 0
+    from .text_extract import _page_values_are_in_millions, _page_values_are_in_thousands
+    read_pages = {p.get("page_number") for p in pages}
+    entries = []
+    with pdfplumber.open(pdf_path) as pdf:
+        for i, page in enumerate(pdf.pages[:_STMT_MAX_PAGES], start=1):
+            if i in read_pages:
+                continue
+            text = page.extract_text() or ""
+            if not _STMT_TITLE.search(text[:600]):
+                continue
+            scale = 1e6 if _page_values_are_in_millions(text) else 1000 if _page_values_are_in_thousands(text) else 1
+            entries += [(toks, v * scale, scale, t, i) for toks, v, t in _statement_entries(text)]
+    if not entries:
+        return 0
+    typed = 0
+    for row in rows:
+        try:
+            value = float(str(row.get("current_value") or "").replace(",", ""))
+        except ValueError:
+            continue
+        row_toks = _name_tokens(f"{row.get('issuer_name', '')} {row.get('investment_description', '')}")
+        hits = set()
+        for toks, v, scale, t, pg in entries:
+            if abs(value - v) > scale / 2 + 1 or not toks:
+                continue
+            common = toks & row_toks
+            if len(common) >= min(2, len(toks)) and len(common) * 2 >= len(toks):
+                hits.add((t, pg))
+        types = {t for t, _ in hits}
+        if len(types) != 1:
+            continue                                   # unplaced or ambiguous: stays blank
+        t = types.pop()
+        if t not in _KNOWN_ASSET_TYPES:
+            continue
+        row["asset_type"], row["asset_type_source"] = t, "heading"
+        typed += 1
+        print(f"    [llm_row_extract] {row.get('investment_description')!r}: blank type -> {t!r} "
+              f"(listed under that heading on statements page {min(pg for _, pg in hits)})")
+    return typed
 
 
 # (2026-11-28) CNA 401(k) prints "(In thousands)" once, on p15, the first of a seven-page schedule.
