@@ -951,6 +951,16 @@ def main():
     else:
         print("\n[STEP 7] LLM enhancement skipped (USE_POST_LLM=0)")
 
+    # (2026-11-29) Last typing rule: rows every rule above left blank, or typed MF by a guess, take
+    # the heading their fund sits under on the same PDF's statements page (Paychex). See statement_headings.
+    try:
+        from .statement_headings import apply_statement_headings_db
+        _sh = apply_statement_headings_db(db_path, supplemental_pages, plan_info_map)
+        if _sh:
+            print(f"  [statement_headings] {_sh} row(s) typed from statements-page headings")
+    except Exception as _sh_exc:
+        print(f"  [statement_headings] skipped due to error: {_sh_exc}")
+
     print("\n[STEP 8] Exports")
     export_enhanced_csv(db_path, clean_csv_path, verbose=True)
     export_enhanced_csv(db_path, legacy_csv_path, verbose=True)

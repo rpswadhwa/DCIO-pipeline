@@ -146,24 +146,41 @@ Notes receivable from participants 28,011 28,973
 """
 
 
+class _Page:
+    def __init__(self, t): self.t = t
+    def extract_text(self, **k): return self.t
+
+
+class _Pdf:
+    pages = [_Page("cover"), _Page(_PAYCHEX_P6), _Page("Schedule H line 4i")]
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
 def test_blank_rows_take_statement_heading(monkeypatch):  # Paychex (2026-11-29)
-    import src.llm_row_extract as m
-
-    class _Page:
-        def __init__(self, t): self.t = t
-        def extract_text(self, **k): return self.t
-
-    class _Pdf:
-        pages = [_Page("cover"), _Page(_PAYCHEX_P6), _Page("Schedule H line 4i")]
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-
+    import src.statement_headings as m
     monkeypatch.setattr(m.pdfplumber, "open", lambda p: _Pdf())
+    entries = m.statement_entries("x.pdf", {3})
     rows = [{"issuer_name": "Fidelity", "investment_description": d, "current_value": v, "asset_type": t}
             for d, v, t in [("Fidelity 500 Index Fund", "418798000", ""),
                             ("JPM CB Large Cap Growth Fund CF-A Class", "254604000", ""),
                             ("ClearCourse Group Variable Annuity", "4303000", ""),   # no type heading
-                            ("Glenmede Small-Cap Equity Portfolio Fund", "38271000", "Bond"),  # typed: kept
+                            ("Glenmede Small-Cap Equity Portfolio Fund", "38271000", "Bond"),  # non-MF: kept
                             ("Fidelity 500 Index Fund", "999000", "")]]               # value differs
-    assert m._apply_statement_headings("x.pdf", [{"page_number": 3, "mapped_rows": rows}]) == 2
+    assert len(m.retype_rows(rows, entries)) == 2
     assert [r["asset_type"] for r in rows] == ["Mutual Fund", "Common/Collective Trust Fund", "", "Bond", ""]
+
+
+def test_guessed_mf_takes_collective_heading(monkeypatch):  # Paychex Columbia Trust (2026-11-29)
+    import src.statement_headings as m
+    monkeypatch.setattr(m.pdfplumber, "open", lambda p: _Pdf())
+    entries = m.statement_entries("x.pdf", {3})
+    guessed = {"investment_description": "JPM CB Large Cap Growth Fund CF-A Class",
+               "current_value": "254604000", "asset_type": "Mutual Fund", "src": "inferred"}
+    printed = dict(guessed, src="row")
+    real_mf = {"investment_description": "Fidelity 500 Index Fund", "current_value": "418798000",
+               "asset_type": "Mutual Fund", "src": "inferred"}
+    m.retype_rows([guessed, printed, real_mf], entries, printed=lambda r: r["src"] == "row")
+    assert guessed["asset_type"] == "Common/Collective Trust Fund"
+    assert printed["asset_type"] == "Mutual Fund"      # printed on the row: never changed
+    assert real_mf["asset_type"] == "Mutual Fund"
