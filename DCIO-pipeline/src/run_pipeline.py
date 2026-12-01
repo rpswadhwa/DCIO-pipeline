@@ -961,6 +961,17 @@ def main():
     except Exception as _sh_exc:
         print(f"  [statement_headings] skipped due to error: {_sh_exc}")
 
+    # (2026-12-01) Rows whose OWN line prints a mutual-fund type ("Mutual fund" in the type column).
+    # The validator's name rules (commingled/pool/collective -> CIT) must not override what the
+    # PDF prints -- user: "if the pdf calls this out as mutual fund then we classify it as mutual
+    # fund" (EY p20 "Fidelity Growth Company Commingled Pool ... Mutual fund", $2.45B lost).
+    try:
+        from .printed_types import write_printed_mf_rows
+        _pm = write_printed_mf_rows(supplemental_pages, output_dir)
+        print(f"  [printed_types] {_pm} row(s) print a mutual-fund type on the row")
+    except Exception as _pm_exc:
+        print(f"  [printed_types] skipped due to error: {_pm_exc}")
+
     print("\n[STEP 8] Exports")
     export_enhanced_csv(db_path, clean_csv_path, verbose=True)
     export_enhanced_csv(db_path, legacy_csv_path, verbose=True)

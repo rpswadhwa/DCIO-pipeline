@@ -5855,15 +5855,33 @@ def run_post_extract_validation(
     # pools, brokerage windows, stable value/GIC, coupon+date bonds, loan rate lines, company
     # stock); each rule was spot-checked against every v3 name for real-fund false positives.
     from .asset_type_patterns import non_mf_override_type as _non_mf_type
+    # 2026-12-01: a row whose own PDF line prints a mutual-fund type keeps it (src/printed_types.py).
+    from .printed_types import read_printed_mf_rows
+    import os as _os_pm
+    try:
+        _printed_mf = read_printed_mf_rows(_os_pm.path.dirname(db_path))
+    except Exception as _pm_exc:
+        logger.warning("printed MF rows not read, name rules apply to all MF rows: %s", _pm_exc)
+        _printed_mf = set()
     _retyped: Dict[str, int] = defaultdict(int)
+    _kept_printed = []
     for _r in rows:
         _t = str(_r.get("asset_type") or "").strip().lower()
         if (_t and _t not in MF_ASSET_TYPES) or _r.get("_note_type"):
+            continue
+        if _t and (str(_r.get("pdf_stem") or "").strip(), str(_r.get("page_number")),
+                   str(_r.get("row_id"))) in _printed_mf:
+            if _non_mf_type(f"{_r.get('issuer_name') or ''} {_r.get('investment_description') or ''}".strip()):
+                _kept_printed.append(_r)
             continue
         _new = _non_mf_type(f"{_r.get('issuer_name') or ''} {_r.get('investment_description') or ''}".strip())
         if _new:
             _r["asset_type"] = _new
             _retyped[_new] += 1
+    for _r in _kept_printed:
+        logger.info("printed type kept: %s p%s %r stays %s (PDF prints it on the row; name rule not applied)",
+                    _r.get("pdf_stem"), _r.get("page_number"),
+                    _r.get("investment_description") or _r.get("issuer_name"), _r.get("asset_type"))
     if _retyped:
         logger.info("Non-MF name rules re-typed MF/blank rows: %s", dict(_retyped))
         extracted_totals = compute_extracted_mf_totals(rows)
