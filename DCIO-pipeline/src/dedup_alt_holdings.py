@@ -76,6 +76,7 @@ import awswrangler as wr
 import pandas as pd
 
 from .asset_type_patterns import non_mf_override_type
+from .post_extract_validator import ALT_OVERRIDE_ACK_SCOPED_REGEX
 
 DB = "default"
 WORKGROUP = os.environ.get("ATHENA_WORKGROUP", "primary")
@@ -345,7 +346,13 @@ def find_actions(live, cert=None):
                 acts.append(dict(g, op="delete", table="cit", row=a.row))
                 acts.append(dict(g, op="delete", table="mf", row=b.row))
         else:  # rh_mf
-            if NOT_MF.search(f"{a['name']} {b['name']}"):
+            # The alt row wins when its name says not-a-mutual-fund, or when it came from a
+            # per-filing PDF-evidence override (2026-12-01: "ASB Allegiance Real Estate Fund
+            # Partnership" and "Mesirow Private Equity Fund IX" were checked against the PDF and
+            # routed, then lost to their MF copies because their names carry no LP marker).
+            evidence = re.search(ALT_OVERRIDE_ACK_SCOPED_REGEX,
+                                 str(live["rh"].loc[a.row].get("classification_method") or ""))
+            if evidence or NOT_MF.search(f"{a['name']} {b['name']}"):
                 acts.append(dict(base, op="delete", table="mf", row=b.row, kept_table="rh", kept_name=a["name"]))
             else:
                 acts.append(dict(base, op="delete", table="rh", row=a.row, kept_table="mf", kept_name=b["name"]))

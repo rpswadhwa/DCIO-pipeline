@@ -62,6 +62,17 @@ def test_rh_mf_lp_name_keeps_rh_else_mf():
     assert kept == {"Blue Owl Credit LP": "mf", "VANGUARD REAL ESTATE INDEX": "rh"}
 
 
+def test_rh_mf_pdf_evidence_override_keeps_rh():
+    # 2026-12-01: approved from the filing's PDF but the name carries no LP marker.
+    live = _live(rh=[("A", "ASB Allegiance Real Estate Fund Partnership", 16008674.61, None),
+                     ("A", "VANGUARD REAL ESTATE INDEX", 483997, "Vanguard")],
+                 mf=[("A", "ASB Allegiance Real Estate Fund Partnership", 16008674.61, None),
+                     ("A", "Vanguard Real Estate Index Fund", 483997, "Vanguard")])
+    live["rh"]["classification_method"] = ["manual:lp_name_20261201", "keyword:real_estate"]
+    acts, _ = d.find_actions(live)
+    deleted = {live[x["table"]].loc[x["row"], "raw_entity_name"]: x["table"] for x in acts}
+    assert deleted == {"ASB Allegiance Real Estate Fund Partnership": "mf", "VANGUARD REAL ESTATE INDEX": "rh"}
+
 def test_placeholder_dollar_rows_never_match():
     live = _live(rh=[("A", "HARBOURVEST PTRS VII - BUYOUT HOLDING FD", 1, "HarbourVest")],
                  cit=[("A", "HARBOURVEST INTL PEP V", 1, None, 1, "E")])
