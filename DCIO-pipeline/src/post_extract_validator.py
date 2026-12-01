@@ -1758,6 +1758,15 @@ def _alt_re_fund_sql(expr: str) -> str:
 # skips names it already holds -- see _alt_route_delete_sql (2026-10-13).
 ALT_ROUTER_METHOD_REGEX = r"^(keyword:|asset_type:|debt_carveout|manual:brand_match:|manual:sponsor_brand_match:|re_fund:)"
 
+# Override rows whose classification_method matches this apply to their own
+# ack_id only (2026-12-01). The override table is otherwise matched by value on
+# (raw_entity_name, raw_sponsor_name) across every filing. Rows proven from one
+# filing's PDF (a partnership heading on the printed page, or a user-approved
+# L.P. fund name) must not route the same name in filings nobody checked: the
+# 2026-12-01 list's names also sit in 795 other filings ($15.7B not routed).
+# Loaded by src/load_alt_overrides.py.
+ALT_OVERRIDE_ACK_SCOPED_REGEX = r"^manual:(pdf_heading_evidence|lp_name)_"
+
 
 def _alt_case_sql(value_index: int) -> str:
     """Build a CASE expression picking ALT_FUND_PATTERNS[*][value_index] for the
@@ -2307,11 +2316,18 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
                 asset_sub_class, asset_type, classification_confidence,
                 classification_method, manual_review_required, asset_class,
                 matched_manager_name, manager_match_confidence, manager_match_method,
+                scope_ack,
                 row_number() OVER (
-                    PARTITION BY lower(trim(raw_entity_name)), coalesce(lower(trim(raw_sponsor_name)), '')
+                    PARTITION BY lower(trim(raw_entity_name)), coalesce(lower(trim(raw_sponsor_name)), ''), scope_ack
                     ORDER BY routed_at DESC
                 ) AS rn
-            FROM {glue_db}.alt_manual_research_overrides
+            FROM (
+                SELECT *, CASE WHEN regexp_like(coalesce(classification_method, ''), '{ALT_OVERRIDE_ACK_SCOPED_REGEX}')
+                               THEN ack_id ELSE '' END AS scope_ack
+                FROM {glue_db}.alt_manual_research_overrides
+            )
+            -- ack-scoped rows only for this run's acks (keeps the lookup small)
+            WHERE scope_ack = '' OR scope_ack IN ({ids})
         ),
         override_matches AS (
             SELECT
@@ -2324,6 +2340,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
               ON lower(trim(s.raw_entity_name)) = o.entity_key
              AND coalesce(lower(trim(s.raw_sponsor_name)), '') = o.sponsor_key
              AND o.rn = 1
+             AND (o.scope_ack = '' OR o.scope_ack = s.ack_id)
             WHERE s.ack_id IN ({ids})
         ),
         entity_mgr_values(_ekey, _skey, _mgr) AS (
