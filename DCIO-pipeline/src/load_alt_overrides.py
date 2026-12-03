@@ -32,7 +32,7 @@ Usage:
 import argparse, csv, hashlib, os, re, sys, time
 import boto3
 
-from src.post_extract_validator import ALT_OVERRIDE_ACK_SCOPED_REGEX
+from src.post_extract_validator import ALT_NON_HOLDING_REGEX, ALT_OVERRIDE_ACK_SCOPED_REGEX
 
 DB = os.getenv("GLUE_DB", "default")
 TABLE = f"{DB}.alt_manual_research_overrides"
@@ -73,6 +73,11 @@ def main():
     ap.add_argument("--acks-out")
     a = ap.parse_args()
     rows = list(csv.DictReader(open(a.csv, encoding="utf-8")))
+    # 2026-12-02: repo / total / cash lines are never holdings (the router drops them anyway)
+    junk = [r for r in rows if re.search(ALT_NON_HOLDING_REGEX, (r["raw_entity_name"] or "").lower())]
+    if junk:
+        raise SystemExit("refusing: non-holding lines (ALT_NON_HOLDING_REGEX): "
+                         + "; ".join(f"{r['ack_id']} {r['raw_entity_name']!r}" for r in junk[:10]))
     methods = sorted({r["classification_method"] for r in rows})
     bad = [m for m in methods if not re.search(ALT_OVERRIDE_ACK_SCOPED_REGEX, m)]
     if bad:

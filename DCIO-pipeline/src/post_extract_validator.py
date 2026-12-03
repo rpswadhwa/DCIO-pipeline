@@ -1767,6 +1767,26 @@ ALT_ROUTER_METHOD_REGEX = r"^(keyword:|asset_type:|debt_carveout|manual:brand_ma
 # Loaded by src/load_alt_overrides.py.
 ALT_OVERRIDE_ACK_SCOPED_REGEX = r"^manual:(pdf_heading_evidence|lp_name)_"
 
+# Lines that are never a holding, whatever pass or override matched them
+# (2026-12-02 alt-table audit, $6.1B over 45 rows): repo legs ("CITIGROUP REPO"
+# $3.5B at IBEW 103), roll-forward lines ("BEGINNING MARKET VALUE"), total /
+# subtotal lines with "Total" mid-name ("Partnership/Joint Venture Interests
+# Global Region - USD Total", "Real Estate Partnerships Total"), receivables and
+# pending subscriptions, and cash vehicles (STIF, T-bills, money market,
+# government obligation funds, "Bridgewater Short Term Investment Fund II").
+# "Total" followed by a strategy word is a fund name and passes (Apollo Total
+# Return, NIS Total Absolute Return, Blackstone Total Alternatives, Lux Total
+# Opportunities). Matched on raw_entity_name, lower-cased. Applied to every
+# routed row (all_rows) and by the guarded DELETE, so a re-route also clears
+# such rows kept from earlier runs or the override table.
+ALT_NON_HOLDING_REGEX = (
+    r"\brepo\b|\brepurchase\s+agree|\b(beginning|ending)\s+(market\s+)?values?\b|"
+    r"\b(sub-?\s*)?totals?\b(?!\s+(return|absolute|alternatives?|opportunit|income|credit|yield|value))|"
+    r"\breceivables?\s*(for\b|/|subscription)|\breceivables?\s*$|\bsubscriptions?\s+receivable|"
+    r"\bstif\b|short[\s-]*term\s+invest(ment)?s?\s+(fund|port|ii|trust)|\bt-?\s?bills?\b|"
+    r"money\s+market|\bgov(ernment|t)?\.?\s+obligations?\s+fund"
+)
+
 
 def _alt_case_sql(value_index: int) -> str:
     """Build a CASE expression picking ALT_FUND_PATTERNS[*][value_index] for the
@@ -2015,6 +2035,7 @@ def _alt_route_delete_sql(glue_db: str, staging_table: str, target_table: str, i
         DELETE FROM {glue_db}.{target_table} WHERE ack_id IN ({ids}) AND (
             coalesce(classification_method, '') = ''
             OR regexp_like(classification_method, '{ALT_ROUTER_METHOD_REGEX}')
+            OR regexp_like(lower(coalesce(raw_entity_name, '')), '{ALT_NON_HOLDING_REGEX}')
             OR (concat(ack_id, '|', raw_entity_name) IN (
                     SELECT concat(ack_id, '|', raw_entity_name) FROM {glue_db}.{staging_table}
                     WHERE ack_id IN ({ids}))
@@ -2665,6 +2686,8 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
                  THEN l.method ELSE r.manager_match_method END AS manager_match_method
         FROM all_rows r
         LEFT JOIN llm_lookup l ON l.name_key = lower(trim(r.raw_entity_name))
+        -- never a holding (repo / total / receivable / cash lines): ALT_NON_HOLDING_REGEX
+        WHERE NOT regexp_like(lower(coalesce(r.raw_entity_name, '')), '{ALT_NON_HOLDING_REGEX}')
         -- Runs after the guarded DELETE, so the only rows left for these acks are
         -- ones the router can't regenerate; never insert a second copy of them.
         -- Keyed on name AND sponsor: boilerplate labels ("Partnership/joint
@@ -2674,7 +2697,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
         -- sponsor's fund name as raw_entity_name, so the label row ("Limited
         -- Partnership" / KAYNE ANDERSON ... LP) the sponsor pass would route is
         -- the same holding under a different name.
-        WHERE NOT EXISTS (
+          AND NOT EXISTS (
             SELECT 1 FROM {glue_db}.{target_table} k
             WHERE k.ack_id IN ({ids}) AND k.ack_id = r.ack_id
               AND ((lower(trim(k.raw_entity_name)) = lower(trim(r.raw_entity_name))

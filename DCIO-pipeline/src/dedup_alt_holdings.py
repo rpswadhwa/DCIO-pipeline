@@ -614,6 +614,13 @@ def main():
 
     acks = load_acks(args)
     log(f"scope: {'ALL acks' if acks is None else f'{len(acks)} ack_ids'}; mode: {'APPLY' if args.apply else 'dry run'}")
+    dedup(acks, args)
+    # 2026-12-02: then scale pooled-schedule copies down to each filing's certified share (MLB clubs)
+    from .alt_shared_schedule import run as shared_schedule_run
+    shared_schedule_run(acks, args.apply)
+
+
+def dedup(acks, args):
     live = fetch(acks)
     log("live rows: " + ", ".join(f"{TABLES[k]}={len(v)}" for k, v in live.items()))
     acts, skipped = find_actions(live, certified_mf(acks))
