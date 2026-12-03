@@ -615,6 +615,27 @@ _TOTAL_CATEGORY_RE = re.compile(
 )
 
 
+# A "Total <section name>" line whose section name is plan-specific and so is
+# outside _TOTAL_CATEGORY_RE's fixed enum, e.g. SUNY RF 2025 "Total mutual and
+# exchange traded funds 49,075,003" (cost glued on) or "Total investments
+# measured at net asset value". Left unrecognized it is read as a holding and,
+# worse, never closes the section, so the next section's rows (NAV-measured LPs)
+# inherit "Mutual Fund". Requires the label to START with Total/Subtotal and to
+# name a PLURAL category noun: genuine fund names that start with "Total" use the
+# singular ("Total Return Fund", "Total Stock Market Index").
+_TOTAL_SECTION_CLOSE_RE = re.compile(
+    r'^(?:total|subtotal|sub-total|grand\s+total)\s+(?:[a-z][a-z\s&,/()\-]*?)?'
+    r'\b(?:funds|investments|trusts|securities|stocks|contracts|accounts'
+    r'|partnerships|companies|interests|entities|vehicles)\b',
+    re.IGNORECASE,
+)
+
+
+def _is_total_section_close(text: str) -> bool:
+    text = normalize_whitespace(text or "")
+    return bool(text) and bool(_TOTAL_SECTION_CLOSE_RE.match(text))
+
+
 def _is_total_summary_label(text: str) -> bool:
     text = normalize_whitespace(text or "")
     if not text:
@@ -2091,6 +2112,12 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
             # additional non-MF categories (specific keys only -- substring-matched on
             # value-less heading lines, so no bare 'bond'/'real estate'/'government').
             'joint venture': 'Joint Venture',
+            # (2026-12-03) Same label asset_type_patterns.py already gives these
+            # headings on the table path. Missing here, a "LIMITED PARTNERSHIPS:"
+            # heading after "TOTAL COMMON/COLLECTIVE TRUSTS" left every LP under
+            # it typed CIT (National Elevator Health Benefit Plan 2025, p75).
+            'limited partnership': 'Partnership Interest',
+            'partnership interest': 'Partnership Interest',
             'real property': 'Real Estate',
             'real estate investment trust': 'Real Estate',
             'hedge fund': 'Hedge Fund',
@@ -2136,6 +2163,12 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
         # "Mutual Funds" heading, p16 continues it with no heading of its own).
         open_heading_type = inherited_asset_type or ''
         _heading_seen_on_page = False
+        # True once a "Total ..." line has closed the current section and no
+        # new recognised heading has opened since. An unrecognised heading
+        # after that ("* Investments measured at net asset value:") starts a
+        # section of unknown type, so the closed section's type must not run
+        # on into it (SUNY RF 2025 p20: NAV-section LPs typed Mutual Fund).
+        _section_closed_by_total = False
         # Rows appended to `investments` with no asset_type resolved yet (no
         # leading heading seen, no keyword match). Some layouts (e.g. American
         # Cancer Society's 403(b) plan) never announce a section with a leading
@@ -2167,12 +2200,28 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
         # and a HYPHEN (so a hyphenated share class "R-6 1,962,451" is NOT merged -- the "6"
         # is a share class, not a millions digit; without this it leaked into the value and
         # truncated the name to "...R-").
-        _split_value_re = re.compile(r'(?<![A-Za-z-])(\d{1,3})\s+([\d,]*\d)')
+        # (2026-12-03) The lookbehind also excludes a digit, '.' or ',' so the
+        # first group can't start inside another number, and a pair that doesn't
+        # join is retried from its second token. Before, Ameren Retiree Welfare
+        # 2025 p35 "... 58,261,838.68 1 21,385,769.00" matched "68 1" first,
+        # failed the join and consumed the "1", so GQG's $121,385,769 was stored
+        # as $21,385,769.
+        _split_value_re = re.compile(r'(?<![A-Za-z\-.,\d])(\d{1,3})\s+([\d,]*\d)')
         def _rejoin_split_number(_text):
-            def _repl(m):
+            _out, _pos = [], 0
+            while True:
+                m = _split_value_re.search(_text, _pos)
+                if not m:
+                    break
                 joined = m.group(1) + m.group(2)
-                return joined if re.fullmatch(r'\d{1,3}(?:,\d{3})+', joined) else m.group(0)
-            return _split_value_re.sub(_repl, _text)
+                if re.fullmatch(r'\d{1,3}(?:,\d{3})+', joined):
+                    _out.append(_text[_pos:m.start()] + joined)
+                    _pos = m.end()
+                else:
+                    _out.append(_text[_pos:m.start(2)])
+                    _pos = m.start(2)
+            _out.append(_text[_pos:])
+            return ''.join(_out)
 
         # Some filers print two trailing dollar columns per row -- "Fair Value"
         # then "Cost" -- reversed from the IRS's standard Cost/Current-Value
@@ -2294,6 +2343,7 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                             pending_untyped_rows.clear()
                             pending_issuer_name = ""
                             open_heading_type = ''
+                            _section_closed_by_total = True
                         else:
                             for key, val in SECTION_HEADING_MAP.items():
                                 if key not in line_lower_full:
@@ -2313,6 +2363,7 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                                     current_section_type = val
                                     open_heading_type = val
                                     _heading_seen_on_page = True
+                                    _section_closed_by_total = False
                                     pending_untyped_rows.clear()
                                     pending_issuer_name = ""
                                 else:
@@ -2343,6 +2394,7 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                                         current_section_type = val
                                         open_heading_type = val
                                         _heading_seen_on_page = True
+                                        _section_closed_by_total = False
                                         pending_untyped_rows.clear()
                                         pending_issuer_name = ""
                                         break
@@ -2362,15 +2414,21 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                                     # and the new one's type is unknown. Only the
                                     # carried type: a heading seen on this page
                                     # keeps the existing in-page behavior.
+                                    # Same for a type whose section a "Total ..."
+                                    # line already closed on this page.
                                     if (
                                         current_section_type
-                                        and current_section_type == (inherited_asset_type or '')
-                                        and not _heading_seen_on_page
+                                        and (
+                                            (current_section_type == (inherited_asset_type or '')
+                                             and not _heading_seen_on_page)
+                                            or _section_closed_by_total
+                                        )
                                         and line.strip().endswith(':')
                                         and len(line.strip()) <= 60
                                     ):
                                         current_section_type = ''
                                         open_heading_type = ''
+                                        _section_closed_by_total = False
                         continue
                     current_value = value_match.group(1).replace(',', '')
                     issuer_description = line[:value_match.start()].strip()
@@ -2426,7 +2484,8 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
             # pending_untyped_rows since the last section boundary.
             _is_trailing_total_line = _is_total_line_shape(issuer_description)
             _trailing_type = _detect_section_heading_text(issuer_description) if _is_trailing_total_line else None
-            if _is_total_summary_label(issuer_description) or _trailing_type:
+            if (_is_total_summary_label(issuer_description) or _trailing_type
+                    or _is_total_section_close(issuer_description)):
                 if _trailing_type and pending_untyped_rows:
                     for _pending_row in pending_untyped_rows:
                         _pending_row['asset_type'] = _trailing_type
@@ -2435,6 +2494,7 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                           f"'{issuer_description}' (text-based, page {page_num})")
                 pending_untyped_rows.clear()
                 open_heading_type = ''
+                _section_closed_by_total = True
                 continue
 
             # Skip section-label subtotal rows: lines whose pre-value text is
@@ -2452,6 +2512,7 @@ def extract_text_based_investments(pdf_path: str, page_num: int, parser_profile:
                         current_section_type = _val
                         open_heading_type = _val
                         _heading_seen_on_page = True
+                        _section_closed_by_total = False
                         _is_section_label = True
                         pending_untyped_rows.clear()
                         break
