@@ -11,7 +11,8 @@ This module splits a batch into ordered chunks so each chunk is fetched, extract
 deleted on its own, and a rerun resumes after the last finished chunk.
 
   plan   -- list the batch's PDFs in S3, look each ack_id up in plan_master, drop excluded plan types
-            (Health & Welfare by default), and write ordered chunk manifests:
+            (Health & Welfare by default -- except filings whose certified JV + real estate line is
+            >= CHUNK_EXCLUDE_KEEP_MIN_ALT, $100M by default; 2026-12-02), and write ordered chunk manifests:
               priority tier = DC/DB plans with assets >= CHUNK_PRIORITY_MIN_ASSETS, largest first
               rest tier     = everything else kept, largest first
   fetch  -- download one manifest's PDFs into a directory (emptied first).
@@ -43,6 +44,15 @@ BUCKET = "retirementinsights-bronze"
 # The EC2 role cannot create Athena's default results bucket; same results location as apply_firm_parents.
 S3_OUTPUT = os.environ.get("ATHENA_RESULTS", "s3://retirementinsights-silver/athena-results/")
 WORKGROUP = os.environ.get("ATHENA_WORKGROUP", "primary")
+# (2026-12-02) An excluded plan type (Health & Welfare) is still extracted when its certified Schedule H
+# joint venture + real estate line is at least this much. Retiree VEBAs (UAW GM $13.8B JV, Ford, Chrysler)
+# hold large alternatives and were never read: 41 welfare filings / $39.6B of certified JV+RE.
+EXCLUDE_KEEP_MIN_ALT = float(os.environ.get("CHUNK_EXCLUDE_KEEP_MIN_ALT", "100000000"))
+ALT_CERT_SQL = """
+SELECT CAST(ack_id AS varchar) ack_id,
+       max(coalesce(try_cast(amt_joint_venture AS double), 0) + coalesce(try_cast(amt_real_estate AS double), 0)) altc
+FROM default.plan_asset_allocation WHERE ack_id IS NOT NULL GROUP BY 1
+"""
 PRIORITY_PLAN_TYPES = {"401(k)", "403(b)", "Other DC Plan", "Other Defined Contribution",
                        "Hybrid (DB/DC)", "Defined Benefit"}
 
@@ -72,14 +82,18 @@ def plan(batch_date, out_dir, chunk_size, min_assets, exclude_types):
         "FROM default.plan_master WHERE ack_id IS NOT NULL",
         database="default", ctas_approach=False, s3_output=S3_OUTPUT, workgroup=WORKGROUP,
     ).drop_duplicates("ack_id").set_index("ack_id")
-    rows, excluded = [], 0
+    altc = wr.athena.read_sql_query(ALT_CERT_SQL, database="default", ctas_approach=False, s3_output=S3_OUTPUT,
+                                    workgroup=WORKGROUP).set_index("ack_id")["altc"]
+    rows, excluded, kept = [], 0, 0
     for ack in acks:
         ptype = info["plan_type"].get(ack) if ack in info.index else None
         assets = info["assets"].get(ack) if ack in info.index else None
         assets = 0.0 if pd.isna(assets) else float(assets)
         if ptype in exclude_types:
-            excluded += 1
-            continue
+            if float(altc.get(ack, 0) or 0) < EXCLUDE_KEEP_MIN_ALT:
+                excluded += 1
+                continue
+            kept += 1
         tier = "p" if ptype in PRIORITY_PLAN_TYPES and assets >= min_assets else "r"
         rows.append((tier, -assets, ack))
     rows.sort()
@@ -97,6 +111,7 @@ def plan(batch_date, out_dir, chunk_size, min_assets, exclude_types):
                 fh.write("\n".join(tier_acks[i:i + chunk_size]) + "\n")
         counts[tier] = len(tier_acks)
     print(f"[chunks] priority={counts['p']} rest={counts['r']} excluded({','.join(sorted(exclude_types))})={excluded} "
+          f"kept-for-alts(JV+RE >= {EXCLUDE_KEEP_MIN_ALT:,.0f})={kept} "
           f"chunk_size={chunk_size} -> {out_dir}")
     return 0
 
@@ -140,7 +155,7 @@ s AS (SELECT CAST(ack_id AS varchar) ack_id,
              coalesce(sum(CASE WHEN coalesce(trim(asset_type), '') = ''
                                THEN try_cast(plan_investment_amt AS double) END), 0) blank_amt
       FROM default.plan_holdings_staging GROUP BY 1)
-SELECT p.ack_id, pm.plan_type,
+SELECT p.ack_id, pm.plan_type, p.altc,
        greatest(p.mfc - coalesce(m.v, 0), 0) + greatest(p.altc - coalesce(l.v, 0), 0) gap,
        s.ack_id IS NOT NULL staged, coalesce(s.blank_amt, 0) blank_amt
 FROM p JOIN pm ON pm.ack_id = p.ack_id
@@ -179,7 +194,12 @@ def plan_gap(out_dir, chunk_size, min_gap, scope, exclude_types, skip_from, acks
     df = wr.athena.read_sql_query(GAP_SQL.format(min_gap=float(min_gap)), database="default", ctas_approach=False,
                                   s3_output=S3_OUTPUT, workgroup=WORKGROUP)
     print(f"[gap] {len(df)} filings with gap >= {min_gap:,.0f}")
-    df = df[~df["plan_type"].isin(exclude_types)]
+    # (2026-12-02) excluded types stay in when their certified JV + real estate >= EXCLUDE_KEEP_MIN_ALT
+    excl = df["plan_type"].isin(exclude_types) & (df["altc"].astype(float) < EXCLUDE_KEEP_MIN_ALT)
+    print(f"[gap] excluded {int(excl.sum())} ({','.join(sorted(exclude_types))}); kept "
+          f"{int((df['plan_type'].isin(exclude_types) & ~excl).sum())} of those types with JV+RE >= "
+          f"{EXCLUDE_KEEP_MIN_ALT:,.0f}")
+    df = df[~excl]
     if acks_file:
         # (2026-11-24) Re-run exactly the filings a parser fix targets (e.g. the 15 glyph-marker
         # filings). They were all attempted before the fix, so the skip list does not apply.
@@ -387,7 +407,7 @@ def _read_lines(path):
     if not os.path.exists(path):
         return []
     with open(path) as fh:
-        return [line.strip() for line in fh if line.strip()]
+        return [line.strip() for line in fh if line.strip() and not line.lstrip().startswith("#")]
 
 
 def _append_lines(path, lines):
