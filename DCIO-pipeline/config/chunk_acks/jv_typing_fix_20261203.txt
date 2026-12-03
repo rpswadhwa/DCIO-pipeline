@@ -1,0 +1,6 @@
+# (2026-12-03) Re-read after 0e9a34f6 (section totals close the section, LP headings, split-number rejoin):
+# SUNY RF VEBA, National Elevator Health Benefit, Ameren Retiree Welfare.
+# Run: CHUNK_TIER=gap GAP_RUN=jv-typing-fix-20261203 CHUNK_GAP_ACKS=config/chunk_acks/jv_typing_fix_20261203.txt CHUNK_GAP_SCOPE=short CHUNK_MIN_GAP=0 ALT_MANAGER_LLM=0 bash run.sh
+20261013144546NAL0002020675001
+20261015124217NAL0007534897003
+20261008140932NAL0026625681001
