@@ -42,13 +42,21 @@ _TITLE = re.compile(
     r"|schedule\s+of\s+assets"
     r"|assets\s*\(?\s*held\s+at\s+end"
     r"|schedule\s+of\s+investments"
-    r"|held\s+for\s+investment\s+purposes", re.I)
+    r"|held\s+for\s+investment\s+purposes"
+    # (2026-12-03) BNY holding-level detail filed instead of a 4i schedule (Eversource NUSCO
+    # pp14+). The summary page "Assets and Liabilities for 5500 Schedule H" does not match.
+    r"|assets\s+and\s+liabilities\s+detail\s+report", re.I)
 _COLUMNS = re.compile(r"identity\s+of\s+issue|borrower,?\s+lessor|description\s+of\s+investment", re.I)
 _CURRENT_VALUE = re.compile(r"current\s+value|fair\s+value|market\s+value", re.I)
 # Pages that carry a "Schedule H, line 4" title but are not the asset schedule.
 _OTHER_SCHEDULE = re.compile(
     r"line\s*4\s*\(?\s*[aj]\b|reportable\s+transactions?|delinquent|transferred\s+late"
-    r"|nonexempt|non-exempt|loans?\s+or\s+fixed\s+income\s+obligations\s+in\s+default", re.I)
+    r"|nonexempt|non-exempt|loans?\s+or\s+fixed\s+income\s+obligations\s+in\s+default"
+    # (2026-12-03) BNY master-trust "Acquisitions & Dispositions of Assets" report is filed under
+    # a "Line 4i" title (Cox pp2-22) but is not the year-end holdings list.
+    # OCR-tolerant spellings ("Acquisitons & Dispositons", "Disposit?ons" on Cox p10).
+    r"|acqui\S{0,8}\s*(?:&|and)\s*dispo\S{0,8}|dispo\S{0,8}\s+of\s+assets"
+    r"|proceeds\s+of\s+dispo", re.I)
 _NARRATIVE = re.compile(
     r"independent\s+auditor|report\s+of\s+independent|in\s+our\s+opinion|table\s+of\s+contents"
     r"|signature", re.I)
@@ -128,9 +136,15 @@ def _render(pdf_path: str, page_num: int, dpi: int, rotation: int = 0):
     return img
 
 
+_STRICT_AMOUNT = re.compile(r"(?<![\d,.])\d{1,3}(?:,\d{3})+\.\d{2}(?![\d,.])")
+
+
 def _ocr_score(text: str) -> int:
-    # Real words only: OCR of a sideways page is digit-heavy noise that fakes "amount" hits.
-    return len(_COMMON_WORDS.findall(text))
+    # Real words, plus fully-formed amounts (1,234,567.89). Loose digit runs are left out: OCR of
+    # a sideways page is digit-heavy noise that fakes them. (2026-12-03) Strict amounts added
+    # because holdings pages of Treasuries / fund names carry almost no common words, so a
+    # sideways page scored ~0 in every orientation and was read upside down (Eversource pp15-19).
+    return len(_COMMON_WORDS.findall(text)) + len(_STRICT_AMOUNT.findall(text))
 
 
 def _detect_rotation(pdf_path: str, page_num: int) -> int:

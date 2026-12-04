@@ -75,7 +75,9 @@ def _call_gemini(prompt: dict, model: str, image_b64: str = None, image_mime_typ
         ],
         "generationConfig": {"responseMimeType": "application/json"},
     }
-    resp = httpx.post(url, params={"key": api_key}, json=body, timeout=90.0)
+    # (2026-12-03) Key in a header, not the URL: httpx error messages print the URL, so a
+    # ?key= param wrote the API key into every run log on a failed call.
+    resp = httpx.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=90.0)
     resp.raise_for_status()
     data = resp.json()
     return data["candidates"][0]["content"]["parts"][0]["text"]

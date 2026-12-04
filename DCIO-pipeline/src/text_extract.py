@@ -224,6 +224,21 @@ def _is_new_exhibit_or_schedule_page(text: str) -> bool:
     )
 
 
+_OTHER_4_TITLE_RE = re.compile(
+    r'REPORTABLE\s+TRANSACTIONS|SERVICE\s+PROVIDER\s+INFORMATION', re.IGNORECASE)
+_ASSETS_TITLE_RE = re.compile(
+    r'SCHEDULE\s+OF\s+(?:ASSETS|INVESTMENTS)|LINE\s+4\s*\(?\s*I\s*\)?(?![A-Z])'
+    r'|ASSETS\s+HELD\s+(?:FOR\s+INVESTMENT|AT\s+END)', re.IGNORECASE)
+
+
+def _is_reportable_or_service_title_page(text: str) -> bool:
+    """(2026-12-03) True when the page's title block (first 10 lines) names Schedule H line
+    4(j) reportable transactions or a service-provider schedule and not the 4(i) schedule of
+    assets. Such pages list purchases/sales, not year-end holdings."""
+    head = "\n".join([l for l in (text or "").splitlines() if l.strip()][:10])
+    return bool(_OTHER_4_TITLE_RE.search(head)) and not _ASSETS_TITLE_RE.search(head)
+
+
 def _infer_continuation_family(text: str) -> str:
     """Infer the asset/table family for conservative continuation-page expansion."""
     upper = (text or "").upper()
@@ -3030,6 +3045,44 @@ def _llm_flag_mutual_funds(rows: List[Dict], provider: str, model: str) -> None:
     print(f"    [Saint-Gobain MF flag] LLM flagged {flagged}/{len(candidates)} blank rows as Mutual Fund")
 
 
+def _shift_reused_map_for_dropped_lead_columns(df, data_start_row: int,
+                                               column_map: Dict[int, str]) -> Dict[int, str]:
+    """(2026-12-03) The header page may carry a leading column that continuation pages
+    lack -- Boeing master trust p26 has a party-in-interest "*" column before the name, and
+    Camelot drops it on pp27-103 where it is empty. The reused map then points issuer_name at
+    the cost column and the real names are lost (the rows were later dropped as numeric
+    names; 49 of ~4,400 rows reached staging). When the table is narrower than the map and
+    shifting every mapped column left by the width difference gives a text name column and
+    a numeric value column, shift the whole map."""
+    if not column_map or df.shape[0] <= data_start_row:
+        return column_map
+    width = df.shape[1]
+    k = max(column_map) + 1 - width
+    if k <= 0 or min(column_map) - k < 0:
+        return column_map
+    sample = df.iloc[data_start_row:data_start_row + 15]
+    num_re = r"\$?\s*\(?\s*[0-9][0-9,]*(?:\.[0-9]+)?\)?\s*\$?"
+
+    def _ratio(col_idx, numeric):
+        cells = [normalize_whitespace(str(v)) for v in sample.iloc[:, col_idx].tolist()]
+        cells = [c for c in cells if c]
+        if not cells:
+            return 0.0
+        hits = sum(1 for c in cells if bool(re.fullmatch(num_re, c)) == numeric)
+        return hits / len(cells)
+
+    shifted = {idx - k: f for idx, f in column_map.items()}
+    value_col = next((i for i, f in shifted.items() if f == 'current_value'), None)
+    name_col = next((i for i, f in shifted.items() if f == 'issuer_name'), None)
+    if value_col is None or name_col is None:
+        return column_map
+    if _ratio(value_col, True) >= 0.5 and _ratio(name_col, False) >= 0.5:
+        print(f"    Shifted reused column map left by {k} (table lacks the header page's "
+              f"leading column(s))")
+        return shifted
+    return column_map
+
+
 def extract_tables_and_map(
     pdf_path: str,
     supplemental_pages: List[int],
@@ -3147,6 +3200,13 @@ def extract_tables_and_map(
                     [normalize_whitespace(l) for l in page_text.splitlines() if l.strip()][:12]
                 ).upper()
                 is_target_schedule = _is_untitled_holdings_header(_hdr)
+            # (2026-12-03) "Line 4(j) - Schedule of Reportable Transactions" also matches the
+            # 4i/4j title regex, so the page opened a new schedule run and its purchase/sale
+            # lines were read as holdings (Boeing master trust pp104-105). A page titled as
+            # reportable transactions or service providers is never a holdings page.
+            _is_other_4_schedule = _is_reportable_or_service_title_page(page_text)
+            if _is_other_4_schedule:
+                is_target_schedule = False
 
             if is_target_schedule:
                 active_parser_profile = _infer_inline_text_parser_profile(page_text)
@@ -3168,7 +3228,9 @@ def extract_tables_and_map(
             # per-table Camelot column-layout check
             # (_looks_like_headerless_continuation, in the main row loop below)
             # is still the real gate before any row from a candidate page gets used.
-            is_continuation = (active_schedule_run and not is_target_schedule) or is_profile_continuation
+            is_continuation = (
+                (active_schedule_run and not is_target_schedule) or is_profile_continuation
+            ) and not _is_other_4_schedule
             if is_target_schedule or is_continuation:
                 filtered_pages.append(p)
                 section_table_areas = _find_section_table_areas(_doc.pages[p - 1])
@@ -3679,12 +3741,14 @@ def extract_tables_and_map(
             # this split section. Reuse the running column map instead (not
             # restricted to same-page: this is often the first section table on a
             # freshly-split page, so no page-page match exists yet).
-            column_map = _verify_or_remap_value_column(df, 0, dict(previous_column_map))
+            column_map = _shift_reused_map_for_dropped_lead_columns(df, 0, dict(previous_column_map))
+            column_map = _verify_or_remap_value_column(df, 0, column_map)
             data_start_row = 0
             reused_previous_column_map = True
             print(f"    Reusing running column map for section table on page {page_num}")
         elif _looks_like_headerless_continuation(df, previous_column_map):
-            column_map = _verify_or_remap_value_column(df, 0, dict(previous_column_map))
+            column_map = _shift_reused_map_for_dropped_lead_columns(df, 0, dict(previous_column_map))
+            column_map = _verify_or_remap_value_column(df, 0, column_map)
             data_start_row = 0
             reused_previous_column_map = True
             print(f"    Reusing previous column map for headerless continuation page {page_num}")

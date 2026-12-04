@@ -114,7 +114,8 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
         if _BILLING_DOWN.is_set():
             return {"error": "skipped: Gemini credits depleted (HTTP 402)"}
         try:
-            r = requests.post(URL, params={"key": key}, json=body, timeout=120)
+            # (2026-12-03) key in a header so it never appears in a logged URL
+            r = requests.post(URL, headers={"x-goog-api-key": key}, json=body, timeout=120)
             if r.status_code == 402:
                 _BILLING_DOWN.set()
                 return {"error": f"HTTP 402: {r.text[:150]}"}
