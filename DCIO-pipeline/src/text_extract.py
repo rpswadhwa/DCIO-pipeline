@@ -3058,7 +3058,7 @@ def _shift_reused_map_for_dropped_lead_columns(df, data_start_row: int,
         return column_map
     width = df.shape[1]
     k = max(column_map) + 1 - width
-    if k <= 0 or min(column_map) - k < 0:
+    if k <= 0:
         return column_map
     sample = df.iloc[data_start_row:data_start_row + 15]
     num_re = r"\$?\s*\(?\s*[0-9][0-9,]*(?:\.[0-9]+)?\)?\s*\$?"
@@ -3071,7 +3071,10 @@ def _shift_reused_map_for_dropped_lead_columns(df, data_start_row: int,
         hits = sum(1 for c in cells if bool(re.fullmatch(num_re, c)) == numeric)
         return hits / len(cells)
 
-    shifted = {idx - k: f for idx, f in column_map.items()}
+    # A field mapped onto a dropped leading column goes with it: in the run the
+    # LLM header step labels Boeing's "*" column too, and refusing to shift then
+    # left the names on the cost column (2026-12-04).
+    shifted = {idx - k: f for idx, f in column_map.items() if idx - k >= 0}
     value_col = next((i for i, f in shifted.items() if f == 'current_value'), None)
     name_col = next((i for i, f in shifted.items() if f == 'issuer_name'), None)
     if value_col is None or name_col is None:
