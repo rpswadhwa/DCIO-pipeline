@@ -2780,7 +2780,9 @@ def _decode_offset_cids(page):
 
 
 def _page_text(page, layout: str, x_tolerance: float = 3) -> str:
-    if layout == "gain_loss_totals":
+    # Dominion's 2025 M1102E report (soi_revalued_cost) has the same
+    # no-ToUnicode fonts as Highmark's M1102 (2026-12-04).
+    if layout in ("gain_loss_totals", "soi_revalued_cost"):
         _decode_offset_cids(page)
     if layout in ("issue_par_rate", "cpa_total_lines", "gain_loss_totals", "issuer_shares_category",
                   "party_type_tree", "category_column", "sch_h_category", "nt_par_cost_value",
@@ -3737,8 +3739,10 @@ def _parse_soi_revalued_cost(pdf_path: str, page_nums: List[int]) -> Optional[Di
         for page_num in page_nums:
             if not 1 <= page_num <= len(pdf.pages):
                 return None
-            # PG&E's space glyph comes through as "\x03".
-            text = (pdf.pages[page_num - 1].extract_text() or "").replace("\x03", " ")
+            # PG&E's space glyph comes through as "\x03"; Dominion's 2025
+            # glyphs come through as offset "(cid:N)" codes and its pp.92-103
+            # are drawn sideways (2026-12-04). Upright pages read as before.
+            text = _page_text(pdf.pages[page_num - 1], "soi_revalued_cost")
             if not _SOI_HEADER_RE.search(text):
                 return None
             bodies[page_num] = _soi_body(text)
