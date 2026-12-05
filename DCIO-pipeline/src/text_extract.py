@@ -368,6 +368,9 @@ def _page_has_ruling_lines(pdf_path: str, page_num: int, min_edges: int = 50) ->
     except Exception:
         return False
 
+_COST_AMOUNT_RE = re.compile(r"\$?\s*\(?\s*[0-9][0-9,]*(?:\.[0-9]+)?\)?")
+
+
 def _detect_section_heading(row_data: Dict, fields: List[str]) -> Optional[str]:
     """
     Returns canonical asset type string if this row is a section heading,
@@ -379,6 +382,13 @@ def _detect_section_heading(row_data: Dict, fields: List[str]) -> Optional[str]:
     # If the row has a dollar value it is a data row, not a section heading.
     cv = str(row_data.get('current_value', '')).strip()
     if cv and cv not in ('', 'nan', '-', '**'):
+        return None
+    # (2026-12-05) A row with a cost amount is a holding too, even when its value
+    # is "-" (written down to zero). Boeing's "ALROSA PJSC COMMON STOCK RUB 0.5
+    # 1,274,672 -" was read as a "Common Stock" heading and its type carried onto
+    # ~4,500 later rows (hedge funds, LPs and bonds all typed as stock). Costs
+    # as small as $1 count ("GLOBAL AXCESS CORP COMMON STOCK EUR 0.001 1 -").
+    if _COST_AMOUNT_RE.fullmatch(str(row_data.get('cost', '')).strip()):
         return None
 
     for field in ('issuer_name', 'investment_description', 'asset_type', 'par_value'):
