@@ -59,6 +59,7 @@ MGR_MIN_SHARE = 0.80
 MGR_MIN_ROWS = 3
 BATCH = 250
 ACK_CHUNK = 300
+DELETE_CHUNK = 25
 
 # Order matters: "real estate debt" is Real Estate, "infrastructure debt" Infrastructure.
 NAME_STRIP_REGEX = r"joint\s+ventures?"
@@ -337,9 +338,13 @@ def apply_changes(cand, changes):
             ON t.ack_id = s.ack_id AND coalesce(t.raw_entity_name, '') = s.ename
                AND coalesce(t.raw_sponsor_name, '') = s.sname AND t.asset_sub_class = s.cur
             WHEN MATCHED THEN UPDATE SET asset_sub_class = s.tgt""")
-        keys = "\n OR ".join(f"(ack_id = {q(r.ack_id)} AND coalesce(raw_entity_name, '') = {q(r.raw_entity_name or '')} "
-                             f"AND coalesce(raw_sponsor_name, '') = {q(r.raw_sponsor_name or '')})" for r, _ in part)
-        execute(f"DELETE FROM {DB}.{APPLIED} WHERE {keys}")
+        # only keys typed by an earlier run have a state row; a long OR list fails in Athena (2026-12-07), so chunk
+        prev = [r for r, _ in part if isinstance(r.get("to_sub"), str)]
+        for j in range(0, len(prev), DELETE_CHUNK):
+            keys = "\n OR ".join(f"(ack_id = {q(r.ack_id)} AND coalesce(raw_entity_name, '') = {q(r.raw_entity_name or '')} "
+                                 f"AND coalesce(raw_sponsor_name, '') = {q(r.raw_sponsor_name or '')})"
+                                 for r in prev[j:j + DELETE_CHUNK])
+            execute(f"DELETE FROM {DB}.{APPLIED} WHERE {keys}")
         ins = [f"({q(r.ack_id)},{q(r.raw_entity_name)},{q(r.raw_sponsor_name)},{q(GENERIC)},{q(c['new'])},"
                f"{q(c['source'])},{q(c['evidence'])},{q(run_id)},TIMESTAMP {q(run_at)})"
                for r, c in part if c["new"] != GENERIC]
