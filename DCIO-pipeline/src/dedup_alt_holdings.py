@@ -618,6 +618,9 @@ def main():
     # 2026-12-02: then scale pooled-schedule copies down to each filing's certified share (MLB clubs)
     from .alt_shared_schedule import run as shared_schedule_run
     shared_schedule_run(acks, args.apply)
+    # 2026-12-05: then type catch-all 'Private Investments' rows from fund name / manager / AI cache
+    from .alt_subclass_refine import run as subclass_refine_run
+    subclass_refine_run(acks, args.apply)
 
 
 def dedup(acks, args):
