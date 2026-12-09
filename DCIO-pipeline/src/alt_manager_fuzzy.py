@@ -95,7 +95,8 @@ def norm(s: Optional[str]) -> str:
 
 _NOT_DISTINCT = set("""OFFSHORE ONSHORE MASTER FEEDER SERIES DOMESTIC INSTITUTIONAL ACCOUNT ACCOUNTS POOLED
  SEPARATE PORTFOLIO PORTFOLIOS INVESTMENT INVESTMENTS HOLDINGS UNIT UNITS USD EUR GBP DOLLAR OTHER DIRECT
- ALTERNATIVE ALTERNATIVES PRIVATE HEDGE FUNDS FUND ENTITY ESTATE"""
+ ALTERNATIVE ALTERNATIVES PRIVATE HEDGE FUNDS FUND ENTITY ESTATE JOINT INDEX SECURITIES DEVELOPED FEDERAL
+ BANK BANKS LOAN LOANS HOME"""
  .split())
 
 
@@ -249,7 +250,11 @@ def match_table(glue_db: str, target_table: str, ack_ids: Optional[List[str]] = 
         ids = " AND t.ack_id IN (" + ", ".join(_q(a) for a in ack_ids) + ")"
     df = _read(f"""
         SELECT t.raw_entity_name AS n, count(*) AS rows_, sum(CAST(t.plan_investment_amt AS double)) AS amt
-        FROM {glue_db}.{target_table} t WHERE {_NO_MANAGER}{ids} GROUP BY 1""", glue_db)
+        FROM {glue_db}.{target_table} t WHERE {_NO_MANAGER}{ids}
+          -- (2026-12-09) a reviewer's "no external manager" decision wins over every alias tier
+          AND NOT EXISTS (SELECT 1 FROM {glue_db}.alt_manager_llm_lookup l
+                          WHERE l.status = 'NOT_DISCLOSED' AND l.name_key = lower(trim(t.raw_entity_name)))
+        GROUP BY 1""", glue_db)
     if df.empty:
         return []
     matcher = matcher or load_matcher(glue_db, target_table)
