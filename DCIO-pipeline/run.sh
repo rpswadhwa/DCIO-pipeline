@@ -129,6 +129,10 @@ PYTHONPATH=. python3.11 -m src.alt_manager_llm --apply-only \
 # paths or before an alias existed stayed blank -- about 960 names / $4.9B on 2026-12-09.
 PYTHONPATH=. python3.11 -m src.alt_manager_fuzzy \
   || echo "!!! WARNING: alt_manager_fuzzy failed -- managers/provider_id NOT filled table-wide; rerun it by hand"
+# (2026-12-09) Labels with no provider_id (Gemini / reviewer / override labels have no ALT: alias): add the
+# alias when the label resolves EXACTLY to a provider record, then stamp. KEY / NEW labels -> review file only.
+PYTHONPATH=. python3.11 -m src.alt_manager_alias_backfill --apply \
+  || echo "!!! WARNING: alt_manager_alias_backfill failed -- new manager labels have no provider_id; rerun it by hand"
 
 # (2026-10-27) Today's parent firm (approved default.firm_acquisitions deals) into manager_parent_name.
 # Whole table (not just this batch) so rows the sweep above filled in older filings get a parent too.

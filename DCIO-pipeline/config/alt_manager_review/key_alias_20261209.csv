@@ -1,0 +1,45 @@
+mgr,key_name,decision,note
+Rokos Capital Management LLP,Rokos Capital Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+GESD Capital Partners,GESD,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Brookfield Capital Partners,Brookfield Asset Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Cyprium Partners,CYPRIUM INVESTMENT PARTNERS LLC,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Polunin Capital Partners Limited,Polunin,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Vitruvian Partners LLP,Vitruvian Partners,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Whitehawk Capital Partners,WHITEHAWK,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Rotunda Capital Partners,"ROTUNDA CAPITAL PARTNERS, LLC",ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Parallaxes Capital,PARALLAXES,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+BDT Capital Partners,"BDT CAPITAL PARTNERS, LLC",ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Irving Place Capital Management,IRVING PLACE,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Alphadyne,AlphaDyne Asset Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+"Infinity Q Capital Management, LLC",INFINITY Q,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Sylebra Capital Management,Sylebra Capital,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+GoldenTree Asset Management LP,GoldenTree Asset Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+EMK Capital LLP,EMK Capital,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Pacific Road Capital Management,Pacific Road Capital,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Lansdowne Partners,LANSDOWNE,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+City of London Investment Management Company Limited,City Of London,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+TA Realty LLC,TA Realty,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Waycross Partners,WAYCROSS PARTNERS LLC,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Corry Capital Advisors,"CORRY CAPITAL ADVISORS, LLC",ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+K1 Investment Management LLC,K1 Investment Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Peppertree Capital Partners,Peppertree Capital,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Dalton Investments,DALTON INVESTMENT INC.,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Alterna Capital Partners,ALTERNA CAPITAL PARTNERS LLC,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Fiera Capital Inc.,Fiera Asset Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+TDR Capital LLP,TDR Capital,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Pzena Investment Management,Pzena Investment,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Starwood,Starwood Capital Group,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+"Quest Investment Management, LLC",Quest Investment Management,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Hardman Johnston Global Advisors LLC,Hardman Johnston Global Advisors,ACCEPT,"same firm, legal-suffix / short-name variant (checked 2026-12-09)"
+Horizon Capital,HORIZON ASSET MANAGEMENT,REJECT,different firm (Horizon Capital PE vs Horizon Asset Management)
+Next Capital,"NEXT CAPITAL GROUP, INC.",REJECT,record NEXT CAPITAL GROUP not proven same firm
+Clearwater Capital Partners,CLEARWATER,REJECT,record CLEARWATER not proven same firm
+"Alternative Investment Management, LLC",ALTERNATIVE INVESTMENT ADVISORS LLC,REJECT,different firm (vs Alternative Investment Advisors)
+"Compass Group Management, LLC",COMPASS CAPITAL MANAGEMENT,REJECT,different firm (vs Compass Capital Management)
+Sentinel,Sentinel Capital Partners,REJECT,ambiguous short name
+Northgate Capital,NORTHGATE,REJECT,record NORTHGATE not proven same firm
+Pegasus Capital Advisors,PEGASUS PARTNERS LLC,REJECT,different firm (vs Pegasus Partners)
+Black Creek Group,Black Creek Investment Management,REJECT,different firm (Black Creek Group vs Black Creek Investment Management)
+Absolute Investment Advisors,ABSOLUTE CAPITAL MANAGEMENT,REJECT,different firm (vs Absolute Capital Management)
+MPC,MPC CAPITAL ADVISORS,REJECT,ambiguous short name; skipped as a wrong-firm fold on 2026-10-27
+Altira Group,ALTIRA,REJECT,record ALTIRA not proven same firm
