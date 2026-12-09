@@ -12,6 +12,12 @@ approved aliases in Python and MERGEs the answers back by cleaned raw name:
                                abbreviation expansion, noise-word removal and
                                doubled-letter folding, and that alias set
                                names exactly one manager.
+  T1b same_name_label_v1 (MEDIUM) - (2026-12-09) the same cleaned name already
+                               carries exactly one manager label (one provider_id)
+                               on other rows of the table, and the name has a
+                               distinctive word (not only generic/heading words).
+                               Rows routed by override / ALT_MANAGER_LLM=0 paths
+                               skipped the label their twins got.
   T2 alias_core_v1  (LOW)    - the name contains a manager's brand core (its
                                label / family key minus generic words). A
                                single-word core must open the name; cores in
@@ -41,6 +47,7 @@ logger = logging.getLogger(__name__)
 METHOD_EXACT = "alias_exact_v1"
 METHOD_NORM = "alias_norm_v1"
 METHOD_CORE = "alias_core_v1"
+METHOD_SAME = "same_name_label_v1"
 _CHUNK = 400  # VALUES rows per MERGE; well under Athena's 262144-char query cap
 
 ABBR = {
@@ -86,8 +93,35 @@ def norm(s: Optional[str]) -> str:
     return " ".join(re.sub(r"(.)\1+", r"\1", w) for w in toks if w not in NOISE)  # ELLIOT == ELLIOTT
 
 
+_NOT_DISTINCT = set("""OFFSHORE ONSHORE MASTER FEEDER SERIES DOMESTIC INSTITUTIONAL ACCOUNT ACCOUNTS POOLED
+ SEPARATE PORTFOLIO PORTFOLIOS INVESTMENT INVESTMENTS HOLDINGS UNIT UNITS USD EUR GBP DOLLAR OTHER DIRECT
+ ALTERNATIVE ALTERNATIVES PRIVATE HEDGE FUNDS FUND ENTITY ESTATE"""
+ .split())
+
+
+def distinctive(s: Optional[str]) -> bool:
+    """True when the name has a word that is not generic / heading vocabulary
+    ("PARTNERSHIP JOINT VENTURE INTERESTS", "OFFSHORE FUND LTD" have none). norm()
+    folds doubled letters, so the stoplists are folded the same way."""
+    stop = _folded()
+    return any(len(w) >= 4 and not w.isdigit() and w not in stop
+               and not w.startswith(("PARTNERSHIP", "JOINTVENTURE", "VENTURE", "INTEREST"))
+               for w in norm(s).split())
+
+
+def _folded() -> set:
+    global _FOLDED
+    if _FOLDED is None:
+        _FOLDED = {re.sub(r"(.)\1+", r"\1", w) for w in GEN | NOISE | STOP | _NOT_DISTINCT}
+    return _FOLDED
+
+
+_FOLDED = None
+
+
 class Matcher:
-    def __init__(self, aliases: List[dict], label_rows: Dict[str, int]):
+    def __init__(self, aliases: List[dict], label_rows: Dict[str, int],
+                 learned: Optional[Dict[str, Tuple[str, str]]] = None):
         """aliases: dicts with mapping_source, k, mgr, provider_id (approved ALT:
         aliases). label_rows: manager label -> alt-table row count, used to pick
         one label when several spellings of a firm share a core."""
@@ -95,6 +129,7 @@ class Matcher:
         for a in aliases:
             if a["mgr"]:
                 self.pid.setdefault(a["mgr"], a["provider_id"])
+        self.learned = learned or {}
         self.exact = {clean(a["k"]): a["mgr"] for a in aliases if a["mapping_source"] == "alt_exact" and a["mgr"]}
         self.nexact = defaultdict(set)
         for a in aliases:
@@ -142,6 +177,9 @@ class Matcher:
         if len(n) == 1:
             m = next(iter(n))
             return m, self.pid.get(m), "MEDIUM", METHOD_NORM
+        lm = self.learned.get(clean(name))
+        if lm and distinctive(name):
+            return lm[0], lm[1] or self.pid.get(lm[0]), "MEDIUM", METHOD_SAME
         k = _PREFIX.sub("", clean(name))
         hits = []
         for c, rx, ex in self.corere:
@@ -188,7 +226,18 @@ def load_matcher(glue_db: str, target_table: str) -> Matcher:
     lab = _read(f"""
         SELECT matched_manager_name AS m, count(*) AS n FROM {glue_db}.{target_table}
         WHERE matched_manager_name IS NOT NULL GROUP BY 1""", glue_db)
-    return Matcher(al.fillna("").to_dict("records"), dict(zip(lab["m"], lab["n"])))
+    # T1b: names labelled on other rows with one manager and one provider_id
+    ln = _read(f"""
+        SELECT trim(regexp_replace(upper(coalesce(raw_entity_name, '')), '[^A-Z0-9]+', ' ')) AS k,
+               arbitrary(matched_manager_name) AS m, arbitrary(CAST(provider_id AS varchar)) AS pid
+        FROM {glue_db}.{target_table}
+        WHERE matched_manager_name IS NOT NULL AND trim(matched_manager_name) <> ''
+        GROUP BY 1
+        HAVING count(DISTINCT matched_manager_name) = 1
+           AND count(DISTINCT coalesce(CAST(provider_id AS varchar), '')) = 1""", glue_db)
+    learned = {k: (m, pid if isinstance(pid, str) and pid.strip() else None)
+               for k, m, pid in zip(ln["k"], ln["m"], ln["pid"]) if k}
+    return Matcher(al.fillna("").to_dict("records"), dict(zip(lab["m"], lab["n"])), learned)
 
 
 def match_table(glue_db: str, target_table: str, ack_ids: Optional[List[str]] = None,
