@@ -1784,7 +1784,14 @@ ALT_NON_HOLDING_REGEX = (
     r"\b(sub-?\s*)?totals?\b(?!\s+(return|absolute|alternatives?|opportunit|income|credit|yield|value))|"
     r"\breceivables?\s*(for\b|/|subscription)|\breceivables?\s*$|\bsubscriptions?\s+receivable|"
     r"\bstif\b|short[\s-]*term\s+invest(ment)?s?\s+(fund|port|ii|trust)|\bt-?\s?bills?\b|"
-    r"money\s+market|\bgov(ernment|t)?\.?\s+obligations?\s+fund"
+    r"money\s+market|\bgov(ernment|t)?\.?\s+obligations?\s+fund|"
+    # (2026-12-09) derivative lines: cleared swaps in the "IRS USD R F" / "CDS USD R V" custody format,
+    # swaptions, named inflation / rate / TRS / CDS / currency swaps, exchange futures ("... FUTURE CME EXP",
+    # "EURO-BUND FUTURE JUN25", "FUT CALL"). 124 rows / $790M in 6 filings on 2026-12-09. Fund collateral
+    # accounts ("Blackstone REP X Collateral Account") are holdings and are not matched.
+    r"\b(irs|cds)\s+[a-z]{3}\s+r\s+[fv]\b|\bswaptions?\b|"
+    r"\b(inflation|interest\s+rate|total\s+return|credit\s+default|currency)\s+swaps?\b|"
+    r"\bfutures?\s+(cme|cbt|cbot|dbt|exp|[a-z]{3}\d{2})\b|\bfut\s+(call|put)\b"
 )
 
 
