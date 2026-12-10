@@ -113,6 +113,8 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
     for attempt in range(4):
         if _BILLING_DOWN.is_set():
             return {"error": "skipped: Gemini credits depleted (HTTP 402)"}
+        if _QUOTA_DOWN.is_set():
+            return {"error": "skipped: Gemini quota used up (HTTP 429 on 20 names in a row)"}
         try:
             # (2026-12-03) key in a header so it never appears in a logged URL
             r = requests.post(URL, headers={"x-goog-api-key": key}, json=body, timeout=120)
@@ -125,6 +127,7 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
                 time.sleep(5 * (attempt + 1))
                 continue
             r.raise_for_status()
+            _note_429(False)
             cand = r.json()["candidates"][0]
             text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
             m = re.search(r"\{.*\}", text, re.S)
@@ -135,7 +138,24 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - one bad name must not stop the batch
             err = f"{type(exc).__name__}: {exc}"
             time.sleep(5 * (attempt + 1))
-    return {"error": err[:200]}
+    if err.startswith("HTTP 429"):
+        _note_429(True)
+    return {"error": " ".join(err.split())[:200]}
+
+
+# (2026-12-10) A spent daily quota answers 429 to every call. The 2026-12-10 retry spent 2.5h of EC2 time
+# retrying 377 such names 4 times each. After 20 names in a row end on 429, the rest are skipped (not
+# cached, so the next run retries them) -- the same way HTTP 402 stops the batch.
+_QUOTA_DOWN = threading.Event()
+_429_RUN = [0]
+_429_LOCK = threading.Lock()
+
+
+def _note_429(hit: bool) -> None:
+    with _429_LOCK:
+        _429_RUN[0] = _429_RUN[0] + 1 if hit else 0
+        if _429_RUN[0] >= 20:
+            _QUOTA_DOWN.set()
 
 
 def _vocab(glue_db: str, target_table: str) -> Dict[str, str]:
@@ -181,6 +201,8 @@ def lookup_new_names(glue_db: str, target_table: str, ack_ids: Optional[List[str
         return 0
     rows = df.to_dict("records")
     _BILLING_DOWN.clear()
+    _QUOTA_DOWN.clear()
+    _429_RUN[0] = 0
     workers = int(os.getenv("ALT_MANAGER_LLM_WORKERS", "4"))
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -194,6 +216,9 @@ def lookup_new_names(glue_db: str, target_table: str, ack_ids: Optional[List[str
         from collections import Counter
         top = Counter(e.split(":")[0] if e else "(blank)" for e in errs).most_common(5)
         logger.warning("alt manager LLM lookup: %d errors by cause %s; first: %s", len(errs), top, errs[0][:200])
+    if _QUOTA_DOWN.is_set():
+        logger.warning("alt manager LLM lookup: Gemini quota used up (HTTP 429) -- remaining names skipped, "
+                       "retried next run")
     vk = _vocab(glue_db, target_table)
     out = []
     for r, a in zip(rows, answers):
