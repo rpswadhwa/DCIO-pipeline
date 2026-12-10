@@ -120,6 +120,8 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
                 _BILLING_DOWN.set()
                 return {"error": f"HTTP 402: {r.text[:150]}"}
             if r.status_code in (429, 500, 503):
+                # (2026-12-10) keep the reason: 437/438 retries came back as a blank error and nothing said why
+                err = f"HTTP {r.status_code}: {r.text[:150]}"
                 time.sleep(5 * (attempt + 1))
                 continue
             r.raise_for_status()
@@ -131,7 +133,7 @@ def _ask(key: str, name: str, section: str, plan: str) -> dict:
             ans["sources"] = [c.get("web", {}).get("title") for c in chunks if c.get("web", {}).get("title")][:5]
             return ans
         except Exception as exc:  # noqa: BLE001 - one bad name must not stop the batch
-            err = str(exc)
+            err = f"{type(exc).__name__}: {exc}"
             time.sleep(5 * (attempt + 1))
     return {"error": err[:200]}
 
@@ -187,6 +189,11 @@ def lookup_new_names(glue_db: str, target_table: str, ack_ids: Optional[List[str
     if _BILLING_DOWN.is_set():
         logger.warning("alt manager LLM lookup: Gemini credits depleted (HTTP 402) -- %d names skipped, "
                        "retried next run once credits are topped up", len(rows))
+    errs = [a["error"] for a in answers if "error" in a]
+    if errs:
+        from collections import Counter
+        top = Counter(e.split(":")[0] if e else "(blank)" for e in errs).most_common(5)
+        logger.warning("alt manager LLM lookup: %d errors by cause %s; first: %s", len(errs), top, errs[0][:200])
     vk = _vocab(glue_db, target_table)
     out = []
     for r, a in zip(rows, answers):
