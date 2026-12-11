@@ -1622,8 +1622,14 @@ ALT_SKIP_TYPES_PLANS: Dict[str, Tuple[str, ...]] = {
 # on Rimrock High Income Fd Shadow ($91.4M, R07 "high income") and Oaktree EMG
 # Mkts Debt Total Return Fd Cayman LP ($29.2M, R01 "total"). Add a plan only
 # after checking its PDF. plan_id -> staging asset_types (lowercased).
+# 3M Employee Retirement Income Plan 2025 (typed_maturity_rate, pp.118-121): the
+# "Total partnership/joint venture interest" section is $2,165,986,859 = cert JV and
+# staging's 114 partnership-interest rows tie to it; the name rules dropped A & Q
+# Diversified Neutral Alpha ($248.8M), Blue Water Energy 1-A, SOF-11 and VantagePoint
+# 2006 ($134.9M left out in all, 2026-12-11).
 ALT_PRINTED_TYPE_PLANS: Dict[str, Tuple[str, ...]] = {
     "410793183-008": ("partnership interest",),
+    "410417775-002": ("partnership interest",),
 }
 ALT_JV_CASH_REGEX = r"^\s*cash\b|\bcash\s+held\b|\bcash\s+equivalents?\b"
 ALT_JV_SECURITY_REGEX = (

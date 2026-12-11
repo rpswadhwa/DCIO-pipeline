@@ -26,3 +26,10 @@ def test_printed_rows_route_after_dedupes():
     held, r02, r03 = sql.index("THEN 'HELD'"), sql.index("THEN 'R02'"), sql.index("THEN 'R03'")
     printed, r06, r07 = sql.index("WHEN c.printed THEN 'R08'"), sql.index("THEN 'R06'"), sql.index("THEN 'R07'")
     assert held < r02 < r03 < printed < r06 < r07
+
+
+def test_3m_partnership_section_routes_on_printed_type():
+    # 3M ERIP 2025: 114 partnership rows = cert JV $2,165,986,859; A & Q Diversified Neutral Alpha
+    # ($248.8M) and peers had been dropped by the name rules (2026-12-11).
+    assert ALT_PRINTED_TYPE_PLANS["410417775-002"] == ("partnership interest",)
+    assert "WHEN '410417775-002' THEN lower(trim(s.asset_type)) IN ('partnership interest')" in _sql()
