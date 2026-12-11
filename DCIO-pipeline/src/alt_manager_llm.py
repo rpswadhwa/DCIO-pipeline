@@ -213,7 +213,8 @@ def lookup_new_names(glue_db: str, target_table: str, ack_ids: Optional[List[str
                        "retried next run once credits are topped up", len(rows))
     errs = [a["error"] for a in answers if "error" in a]
     if errs:
-        from collections import Counter
+        # (2026-12-11) no local Counter import: it made Counter local to the whole
+        # function, so a run with no errors crashed after the Gemini calls.
         top = Counter(e.split(":")[0] if e else "(blank)" for e in errs).most_common(5)
         logger.warning("alt manager LLM lookup: %d errors by cause %s; first: %s", len(errs), top, errs[0][:200])
     if _QUOTA_DOWN.is_set():
