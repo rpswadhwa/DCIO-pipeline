@@ -1462,7 +1462,22 @@ PLAN_PARSERS = {
                       # 2026-12-11: 2025 print (pp.52-64) - the "MFO PIMCO" portfolios
                       # ($579.0M) and the Northern Treasury money market fund ($3.2M) are
                       # the statement's registered investment companies ($582M).
+                      # 2026-12-11: the 121 rows no pattern typed ($27.4M net) were read
+                      # as mutual funds downstream - currency cash / FX / margin /
+                      # collateral lines, CDX/CDS swaps, commercial paper, a term loan,
+                      # the insurance contracts and a few stock names (PDF pp.52-64).
                       "row_asset_types": [
+                          (r"\s-\s(?:Cash|Cash\s+Collateral|Pending\s+foreign\s+exchange|Variation\s+Margin"
+                           r"|Futures\s+initial\s+margin)\b|CASH\s+COLL|COLLATERAL\s+(?:PAYABLE|RECEIVABLE)",
+                           "Cash"),
+                          (r"^(?:ICE_)?CD[SX]\s", "Derivative"),
+                          (r"\bCOML\s+PAPER\b", "Short-Term Investment Fund"),
+                          (r"\bTERM\s+LOAN\b", "Bond"),
+                          (r"^GAC\s+MET\s+LIFE\s+SEPARATE\s+ACCOUNT\b", "Separate Account"),
+                          (r"^&*PRUDENTIAL\s+CONTRACT\s+VALUE$|^GAC\s+MET\s+LIFE\b", "Insurance General Account"),
+                          (r"^(?:GE\s+AEROSPACE|US\s+BANCORP|THE\s+CIGNA\s+GROUP|ROCKWELL\s+AUTOMATION|MARSH"
+                           r"|CAMDEN\s+PPTY\s+TR\s+SH\s+BEN\s+INT|EQTY\s+RESDNTL\s+EFF\b.*|HEALTHPEAK\s+OP\s+LLC"
+                           r"|#REORG/AMCOR\b.*)$", "Common Stock"),
                           (r"^MFB\s+NORTHERN\s+INSTL\s+FDS\s+TREAS", "Money Market Fund"),
                           (r"^MFO\s+PIMCO\b", "Mutual Fund"),
                           (r"(?i)^(?:HORSLEY\s+BRIDGE|HARBOURVEST|DOVER\s+STREET|SECONDARY\s+OVERFLOW)\b",
