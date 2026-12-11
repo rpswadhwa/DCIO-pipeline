@@ -559,6 +559,17 @@ and Pension Plan (ack 20261002152327NAL0012841443001, pp.18-23; pp.21-23 repeat 
 sections $1,188,962,566 + $1,423,544,486 + $925,251,047 + loans $6,676,021 =
 $3,544,434,120.
 
+A forty-third layout, "ticker_cost_value" (2026-12-11), is a recordkeeper
+print titled "SCHEDULE OF ASSETS (HELD AT END OF YEAR)" with columns
+"INVESTMENT OPTION MATURITY DATE INTEREST RATE COST OF ASSETS CURRENT VALUE".
+Each fund is one line "1<TICKER> [<rate>] <cost> <value>"; the leading "1" is
+part of the print, not the ticker. "TOTALS <cost> <value>" is the grand total
+of the fund lines; the participant loans and forfeitures lines after it are not
+emitted. The print names no fund types, so the registry types single tickers
+(row_asset_types) and gives the rest default_asset_type. First seen on
+Justworks Employment Group 401(k) (ack 20261015162424NAL0009748080001, p.8):
+45 funds = $5,464,875,703.32.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -611,6 +622,19 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # Justworks 401(k) (2026-12-11): Empower ticker print, no fund types. Its
+    # certified mutual funds $5,194.6M = TOTALS less the two brokerage
+    # windows (SDBEMP, SDBEMR) and GWNQ20, the 2.350% guaranteed account. DGCXX
+    # is a money-market fund (kept out of the MF table by policy). Every other
+    # ticker is a mutual fund.
+    "462283648-333": {"name": "Justworks Employment Group 401(k)",
+                      "layout": "ticker_cost_value",
+                      "start_heading": r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$",
+                      "row_asset_types": [
+                          (r"^SDBEM[PR]$", "Self-Directed Brokerage Account"),
+                          (r"^GWNQ20$", "Stable Value Fund"),
+                          (r"^DGCXX$", "Money Market Fund")],
+                      "default_asset_type": "Mutual Fund"},
     # Wellington Retirement and Pension Plan (2026-12-11): issuer sections, no
     # fund types printed. Its certified mutual funds $1,170,166,758 = the Vanguard
     # section $1,188,962,566 less Retirement Savings Trust(1) $18,795,808, which
@@ -3279,6 +3303,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if start is not None:
                     run.append(page_num)
         return run
+    if layout == "ticker_cost_value":
+        # Title and columns on every page: run from start_heading's page to TOTALS.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_TCV_TITLE_RE.search(text) and _TCV_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return run
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _TCV_TOTAL_RE.search(text):
+                        return run
+        return []
     if layout == "fidelity_net_trust":
         # Title on every page: run from start_heading's page to "NET ASSETS".
         with pdfplumber.open(pdf_path) as pdf:
@@ -3561,6 +3601,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_leading_category(pdf_path, page_nums)
     if layout == "issuer_dollar_totals":
         return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "ticker_cost_value":
+        return _parse_ticker_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fidelity_net_trust":
         return _parse_fidelity_net_trust(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fmv_cost_summary":
@@ -8463,6 +8505,89 @@ def _parse_fidelity_net_trust(pdf_path: str, page_nums: List[int], options: Opti
         section["value_diff"] = section["value"] - section["subtotal"][1]
         section["reconciled"] = abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed
+    return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_TCV_TITLE_RE = re.compile(r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$", re.M)
+_TCV_COLUMNS_RE = re.compile(
+    r"^INVESTMENT OPTION\s+MATURITY DATE\s+INTEREST RATE\s+COST OF ASSETS\s+CURRENT VALUE$", re.M)
+_TCV_ROW_RE = re.compile(r"^1([A-Z][A-Z0-9]{2,9})\s+(?:(\d+\.\d+)\s+)?([\d,]+\.\d{2})\s+([\d,]+\.\d{2})$")
+_TCV_TOTAL_RE = re.compile(r"^TOTALS\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})$", re.M)
+
+
+def _parse_ticker_cost_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the ticker_cost_value layout (see module
+    docstring). Every page must carry the title and column header; lines after
+    TOTALS (participant loans, forfeitures, footer) are not read."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    default_type = options.get("default_asset_type", "")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _TCV_COLUMNS_RE.match(l)), None)
+            if start is None or not any(_TCV_TITLE_RE.match(l) for l in lines[:start]):
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l]
+
+    section = {"heading": "", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0, "value": 0.0,
+               "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+    pages, unparsed, grand_total = [], [], None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            total = _TCV_TOTAL_RE.match(line)
+            if total:
+                grand_total = [float(total.group(1).replace(",", "")), float(total.group(2).replace(",", ""))]
+                continue
+            row = _TCV_ROW_RE.match(line)
+            if not row:
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            ticker = row.group(1)
+            cost = float(row.group(3).replace(",", ""))
+            value = float(row.group(4).replace(",", ""))
+            asset_type = next((t for pat, t in row_types if re.search(pat, ticker)), "")
+            source = "row" if asset_type else ("default" if default_type else "none")
+            section["rows"] += 1
+            section["cost"] += cost
+            section["value"] += value
+            mapped_rows.append({
+                "issuer_name": ticker,
+                "investment_description": "",
+                "asset_type": asset_type or default_type,
+                "asset_type_source": source,
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": "",
+                "asset_identifier": ticker,
+                "interest_rate": row.group(2) or "",
+                "maturity_date": "",
+                "section_heading": "",
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    grand_reconciled = None
+    if grand_total is not None:
+        section["subtotal"] = grand_total
+        section["cost_diff"] = section["cost"] - grand_total[0]
+        section["value_diff"] = section["value"] - grand_total[1]
+        section["reconciled"] = abs(section["cost_diff"]) <= 1.0 and abs(section["value_diff"]) <= 1.0
+        grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
