@@ -8781,7 +8781,10 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
                 current["value"] += value
                 mapped_rows.append({
                     "issuer_name": name,
-                    "investment_description": label,
+                    # The label is the row's type, not a fund description: as a description
+                    # it out-scored real fund names ("Partnership Units" vs "ADAGE CAPITAL
+                    # PARTNERS LP"), so 8 LPs shared one name and 7 were dropped as held (2026-12-11).
+                    "investment_description": "",
                     "asset_type": asset_type,
                     "asset_type_source": "row",
                     "par_value": "",

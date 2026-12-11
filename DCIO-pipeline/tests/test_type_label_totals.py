@@ -66,6 +66,8 @@ def test_rows_typed_by_label_and_registry(monkeypatch):
         ("MARATHON SECURED PRIVATE STRATEGIES OFFSHORE FUND III LP", "Partnership Interest", 7902000.0),
         ("ADAMS STREET PARTNERS 2007 DIRECT FUND LP", "Partnership Interest", 63000.0),
     ]
+    # the label is the type, never the description (it out-scored real fund names)
+    assert all(x["investment_description"] == "" for p in r["pages"] for x in p["mapped_rows"])
     assert [s["heading"] for s in r["sections"]] == ["SHORT-TERM INVESTMENTS", "EQUITY COMMINGLED TRUSTS",
                                                       "PARTNERSHIPS UNITS"]
     assert r["grand_total"] == [424956000.0, 943151000.0]
