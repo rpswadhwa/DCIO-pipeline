@@ -79,6 +79,30 @@ CORE_EXCLUDE = {
     "SUMMIT": r"\bSOUTHERN RIDGES\b",
     "GRAHAM": r"\bGRAHAM PARTNERS\b",
 }
+# (2026-12-11) Firms that share a brand core but are different companies. Every
+# generic step folds "Oak Hill Advisors" and "Oak Hill Capital" to "OAK HILL"
+# (alias core, the LLM spelling key, the Manager 360 alias), so OHA's credit funds
+# kept landing on Oak Hill Capital ($1.1B on 2026-12-11) after the 2026-10-30
+# one-off split. Matched on the cleaned name (clean()); the same pattern runs in
+# Athena (Java regex). "OHANA ..." is not OHA.
+FIRM_SPLITS = [
+    (r"^(OHA( |(?=CREDIT|STRATEGIC|TACTICAL|DIVERSIFIED|SENIOR))|OAK ?HILL ?ADV|OAK HILL STRATEGIC CREDIT)",
+     "Oak Hill Advisors", "a9de79f4f44c990a23155e6e7d01186ee98dd558d5c4087be242121dfe9e2cf0"),
+    (r"^(OHCP |OAK ?HILL ?CAP)",
+     "Oak Hill Capital", "3B438819D88355F8C6A1443F3D7F40B509B13C0B938B77CC74DF7343F2320FF6"),
+]
+METHOD_SPLIT = "firm_split_v1"
+
+
+def firm_split(name: Optional[str]) -> Optional[Tuple[str, str]]:
+    """-> (manager, provider_id) when the fund name belongs to one of FIRM_SPLITS."""
+    k = clean(name)
+    for rx, mgr, pid in FIRM_SPLITS:
+        if re.search(rx, k):
+            return mgr, pid
+    return None
+
+
 # custodian prefixes before the fund name: "CF ELLIOTT ...", "380990317 GOLDMAN ..."
 _PREFIX = re.compile(r"^((CF|HOLDBACK|LIMITED PARTNERSHIPS?|\d+)\s+)+")
 
@@ -171,6 +195,9 @@ class Matcher:
 
     def match(self, name: str) -> Optional[Tuple[str, str, str, str]]:
         """-> (manager, provider_id, confidence, method) or None."""
+        sp = firm_split(name)
+        if sp:
+            return sp[0], sp[1], "MEDIUM", METHOD_SPLIT
         m = self.exact.get(clean(name))
         if m:
             return m, self.pid.get(m), "HIGH", METHOD_EXACT
@@ -314,10 +341,31 @@ def stamp_family_ids(glue_db: str, target_table: str, ack_ids: Optional[List[str
         WHEN MATCHED THEN UPDATE SET provider_id = a.provider_id""", glue_db)
 
 
+def apply_firm_splits(glue_db: str, target_table: str, ack_ids: Optional[List[str]] = None) -> None:
+    """(2026-12-11) Relabel rows whose fund name belongs to a FIRM_SPLITS firm but
+    that carry another manager or provider_id (whatever pass set it). Idempotent;
+    runs after every other manager pass."""
+    ids = ""
+    if ack_ids:
+        ids = " AND t.ack_id IN (" + ", ".join(_q(a) for a in ack_ids) + ")"
+    key = "trim(regexp_replace(upper(coalesce(t.raw_entity_name, '')), '[^A-Z0-9]+', ' '))"
+    for rx, mgr, pid in FIRM_SPLITS:
+        _exec(f"""
+            UPDATE {glue_db}.{target_table} t
+            SET matched_manager_name = {_q(mgr)}, provider_id = {_q(pid)},
+                manager_match_confidence = 'MEDIUM', manager_match_method = '{METHOD_SPLIT}'
+            WHERE regexp_like({key}, {_q(rx)})
+              AND (coalesce(t.matched_manager_name, '') <> {_q(mgr)}
+                   OR coalesce(CAST(t.provider_id AS varchar), '') <> {_q(pid)}){ids}""", glue_db)
+    logger.info("Firm splits applied for %s acks", "all" if ack_ids is None else len(ack_ids))
+
+
 def fill(glue_db: str, target_table: str, ack_ids: Optional[List[str]] = None) -> None:
-    """Router entry point: family provider_ids, then fuzzy managers."""
+    """Router entry point: family provider_ids, then fuzzy managers, then the
+    firm splits (which override any earlier pass)."""
     stamp_family_ids(glue_db, target_table, ack_ids)
     apply_fuzzy_managers(glue_db, target_table, ack_ids)
+    apply_firm_splits(glue_db, target_table, ack_ids)
 
 
 def _write(hits: List[tuple], path: str) -> None:

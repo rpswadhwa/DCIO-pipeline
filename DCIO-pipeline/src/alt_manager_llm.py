@@ -35,6 +35,8 @@ from typing import Dict, List, Optional
 
 import requests
 
+from src.alt_manager_fuzzy import firm_split
+
 logger = logging.getLogger(__name__)
 
 LOOKUP_TABLE = "alt_manager_llm_lookup"
@@ -248,6 +250,11 @@ def lookup_new_names(glue_db: str, target_table: str, ack_ids: Optional[List[str
     for o in out:
         if o["parent"]:
             o["parent"] = vk.get(_key(o["parent"]), o["parent"])
+        # (2026-12-11) _key folds "Oak Hill Advisors" into "Oak Hill Capital";
+        # a fund name that belongs to a split firm takes that firm.
+        sp = firm_split(o["name"])
+        if sp and o["mgr"]:
+            o["mgr"] = sp[0]
 
     for i in range(0, len(out), 100):
         vals = ", ".join(
