@@ -528,6 +528,19 @@ First seen on Vought Aircraft Master DB Trust (ack
 $652,703,857.36, commingled $145,128,288.54) and BMW North America Master
 Trust (ack 20261015142307NAL0004159683001, pp.1-5).
 
+A forty-first layout, "fidelity_net_trust" (2026-12-11), is Fidelity's
+"SUMMARY OF NET TRUST ASSETS" master-trust print (columns "Fund Name Share
+Balance Historical Cost Price Total Market Value"). A fund line ends in
+<shares> [<cost>] <price> <value>. A pooled fund is a bare heading line
+followed by one-amount lines (INTEREST IN CCT, CORPORATE STOCKS COMMON, cash,
+receivables, payables, stable value wrap issuers) that can run onto the next
+page; its value is the net of those lines, emitted as one row under the
+heading. "OUTSTANDING LOAN BALANCE" is loans (not emitted) and "NET ASSETS
+<date>: <value>" is the grand total. The print names no fund types, so the
+registry's row_asset_types types every fund from the audit note. First seen on
+Comcast Corporation Employee Savings Plans Master Trust (ack
+20261009082321NAL0033674880001, pp.1-3): rows + loans = $24,249,979,439.76.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -580,6 +593,24 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # Comcast master trust: Fidelity "Summary of Net Trust Assets", no fund types
+    # printed (2026-12-11). Types come from the plan's audit note (Comcast
+    # Retirement-Investment Plan 2025, note 4/6), which ties to the dollar:
+    # mutual funds $5,813,947K = SP 500 Index Pl Cl G + SP Ttl Intl Idx Cl G +
+    # Small Cap Index + Fid Mgd Ret K6; CCTs $14,503,167K = Vanguard Target series
+    # + Bond Index Fund + Bond Fund; separate accounts $2,764,211K = Large Cap,
+    # Small Mid Cap, International; brokerage $189,925K; stable value $626,390K.
+    "326317945-001": {"name": "Comcast Corporation Employee Savings Plans Master Trust",
+                      "layout": "fidelity_net_trust",
+                      "start_heading": r"^SUMMARY OF NET TRUST ASSETS$",
+                      "row_asset_types": [
+                          (r"^BROKERAGELINK$", "Self-Directed Brokerage Account"),
+                          (r"\bSTABLE VALUE\b", "Stable Value Fund"),
+                          (r"^VANGUARD TARGET\b", "Common/Collective Trust Fund"),
+                          (r"^BOND (?:INDEX )?FUND$", "Common/Collective Trust Fund"),
+                          (r"^(?:LARGE CAP STOCK FUND|SMALL MID CAP STOCK|INTERNATIONAL FUND)$",
+                           "Separate Account"),
+                          (r"^(?:SMALL CAP INDEX|SP .+ CL [A-Z]|FID MGD RET .+ K6)$", "Mutual Fund")]},
     "416011702-001": {"name": "Mayo Pension Plan", "start_heading": r"^mutual\s+funds?$"},
     # Shell: the whole schedule, every section (2026-10-14).
     "131299890-001": {"name": "Shell Pension Plan", "layout": "issue_par_rate",
@@ -3170,6 +3201,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                         if m and m.group(1) == m.group(2):
                             return run
         return []
+    if layout == "fidelity_net_trust":
+        # Title on every page: run from start_heading's page to "NET ASSETS".
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_FNT_TITLE_RE.search(text) and _FNT_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return run
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _FNT_NET_RE.search(text):
+                        return run
+        return []
     if layout == "investments_held_summary":
         # Every summary page carries the title; the custodial statement follows.
         with pdfplumber.open(pdf_path) as pdf:
@@ -3434,6 +3481,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_titled_category_pages(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "leading_category":
         return _parse_leading_category(pdf_path, page_nums)
+    if layout == "fidelity_net_trust":
+        return _parse_fidelity_net_trust(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fmv_cost_summary":
         return _parse_fmv_cost_summary(pdf_path, page_nums)
     if layout == "nt_market_erisa":
@@ -8219,6 +8268,122 @@ def _parse_cusip_type_blocks(pdf_path: str, page_nums: List[int], scale: float =
     grand_reconciled = grand_total is not None and not unparsed and all(s["reconciled"] for s in sections) \
         and abs(sum(s["value"] for s in sections) - grand_total[1]) <= tol
     return {"pages": pages, "sections": sections, "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_FNT_TITLE_RE = re.compile(r"^SUMMARY OF NET TRUST ASSETS$", re.M)
+_FNT_COLUMNS_RE = re.compile(r"^Fund Name\b.*\bTotal Market Value$", re.M)
+_FNT_NET_RE = re.compile(r"^NET ASSETS\b[^$(]*:\s*(\(?\$?[\d,]+\.\d{2}\)?)$", re.M)
+_FNT_LOAN_RE = re.compile(r"^OUTSTANDING LOAN BALANCE\s+(\(?\$?[\d,]+\.\d{2}\)?)$")
+# An amount carries "$", "," or "." -- a bare year in a fund name ("VANGUARD TARGET 2020") does not.
+_FNT_AMOUNT_RE = re.compile(r"^(?=.*[$.,])\(?\$?\(?[\d,]*\d(?:\.\d+)?\)?$")
+_FNT_RULE_RE = re.compile(r"^[-=`\s]+$")
+
+
+def _fnt_amount(token: str) -> float:
+    value = float(token.replace("$", "").replace(",", "").strip("()"))
+    return -value if token.startswith("(") else value
+
+
+def _parse_fidelity_net_trust(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the fidelity_net_trust layout (see module
+    docstring). Every page must carry the title and column header. Fund lines
+    are rows; a bare heading opens a pooled fund whose one- or two-amount lines
+    (last amount = value) net into a single row. options' row_asset_types
+    (regex on the fund name -> type) types each row; unmatched rows are blank."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _FNT_COLUMNS_RE.match(l)), None)
+            if start is None or not any(_FNT_TITLE_RE.match(l) for l in lines[:start]):
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l]
+
+    section = {"heading": "SUMMARY OF NET TRUST ASSETS", "asset_type": "", "partial": False,
+               "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+               "cost_diff": None, "value_diff": None, "reconciled": None}
+    pages, unparsed = [], []
+    loans, grand_total, pool, done = 0.0, None, None, False
+
+    def type_of(name):
+        return next((t for pat, t in row_types if re.search(pat, name, re.I)), "")
+
+    def emit(rows, page_num, name, value, cost=None, shares=""):
+        asset_type = type_of(name)
+        section["rows"] += 1
+        section["value"] += value
+        rows.append({
+            "issuer_name": "",
+            "investment_description": name,
+            "asset_type": asset_type,
+            "asset_type_source": "row" if asset_type else "none",
+            "par_value": "",
+            "cost": _fmt(cost),
+            "current_value": _fmt(value),
+            "units_or_shares": shares,
+            "asset_identifier": "",
+            "interest_rate": "",
+            "maturity_date": "",
+            "section_heading": name if cost is None and not shares else "",
+            "extraction_method": "sch4i_text",
+            "page_number": page_num,
+            "row_id": len(rows) + 1,
+        })
+
+    pool_rows = None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if done:
+                break
+            if _FNT_RULE_RE.match(line):
+                continue
+            net = _FNT_NET_RE.match(line)
+            loan = _FNT_LOAN_RE.match(line)
+            tokens = line.split()
+            k = len(tokens)
+            while k > 0 and _FNT_AMOUNT_RE.match(tokens[k - 1]):
+                k -= 1
+            name, tail = " ".join(tokens[:k]), tokens[k:]
+            if pool is not None and (net or loan or not tail or len(tail) >= 3):
+                emit(pool_rows, pool["page"], pool["name"], pool["value"])
+                pool = None
+            if net:
+                grand_total = [None, _fnt_amount(net.group(1))]
+                done = True
+            elif loan:
+                loans += _fnt_amount(loan.group(1))
+            elif not tail:
+                pool = {"name": line, "value": 0.0, "page": page_num}
+                pool_rows = mapped_rows
+            elif len(tail) >= 3 and name:
+                shares = tail[0].replace(",", "")
+                cost = _fnt_amount(tail[1]) if len(tail) == 4 else None
+                emit(mapped_rows, page_num, name, _fnt_amount(tail[-1]), cost, shares)
+            elif pool is not None and name:
+                pool["value"] += _fnt_amount(tail[-1])
+            else:
+                unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if pool is not None:
+        unparsed.append({"page_number": page_nums[-1], "line": f"unclosed fund {pool['name']}"})
+    grand_reconciled = None
+    if grand_total is not None:
+        section["subtotal"] = [None, grand_total[1] - loans]
+        section["value_diff"] = section["value"] - section["subtotal"][1]
+        section["reconciled"] = abs(section["value_diff"]) <= 1.0
+        grand_reconciled = section["reconciled"] and not unparsed
+    return {"pages": pages, "sections": [section], "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
