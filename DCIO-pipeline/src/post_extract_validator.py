@@ -1568,6 +1568,21 @@ ALT_JV_LABEL_REGEX = (
     r"companies|liability|other|ownership|of|in|hedge|funds?|na|n|a|investments?|shares)"
     r"\b[^a-z]*)*$|^\s*(ownership\s+interest|[\d,.]+\s+units?\b|partnership\s+interests?\s+n/?a)"
 )
+# Plan-specific label rows (2026-12-10). These filings print one Schedule H
+# category label as the name of every JV holding and the real fund name in
+# the sponsor column. For the plans listed here only: a row whose name matches
+# the plan's label regex is a label row (routed under its sponsor name, R04),
+# and the asset_type pass's held-by-name / held-by-norm check keys it on
+# label + sponsor, not the label alone. Without this, one sponsor-pass row named
+# with the label marked every other label row in the filing HELD (UAW GM:
+# 36 rows / $3.9B dropped, e.g. New Mountain Finance SLF I, Comvest BDC).
+# Add a plan only after checking its PDF. plan_id -> label regex (lowercased name).
+ALT_LABEL_SPONSOR_PLANS: Dict[str, str] = {
+    "900424876-504": r"^partnership/joint venture interests$",   # UAW GM Retirees Medical
+    "900424876-502": r"^partnership/joint venture interests$",   # UAW Ford Retirees Medical
+    "900424876-503": r"^partnership/joint venture interests$",   # UAW Chrysler Retirees Medical
+    "042103594-002": r"^partn\./joint venture interests$",       # MIT Basic Retirement Plan
+}
 ALT_JV_CASH_REGEX = r"^\s*cash\b|\bcash\s+held\b|\bcash\s+equivalents?\b"
 ALT_JV_SECURITY_REGEX = (
     r"\btreasury\b|\bt-?bills?\b|\bstrips?\b|\bnotes?\s+\d|\d+\.\d+\s*%|\bdd\s+\d|"
@@ -2081,7 +2096,7 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
 
     source      -- relation with ack_id, raw_entity_name, raw_sponsor_name,
                    plan_investment_amt, validation_status, asset_type, _mgr
-    routed_sql  -- SELECT of (ack_id, raw_entity_name, plan_investment_amt) for
+    routed_sql  -- SELECT of (ack_id, raw_entity_name, raw_sponsor_name, plan_investment_amt) for
                    rows already routed for these acks (other passes + kept rows)
     vehicle_column_case -- callable(column) -> vehicle CASE (_alt_vehicle_case_sql)
     """
@@ -2106,6 +2121,21 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
         f" AND NOT regexp_like({lp_nm}, '{ALT_STOCK_LP_ALT_REGEX}')))"
     )
     label = lambda x: f"regexp_like({x}, '{ALT_JV_LABEL_REGEX}')"
+    # Plan-specific label rows: see ALT_LABEL_SPONSOR_PLANS
+    plan_ids = ", ".join("'" + p + "'" for p in sorted(ALT_LABEL_SPONSOR_PLANS))
+
+    def plan_label(alias):
+        whens = " ".join(f"WHEN '{p}' THEN regexp_like(lower(trim({alias}.raw_entity_name)), '{rx}')"
+                         for p, rx in sorted(ALT_LABEL_SPONSOR_PLANS.items()))
+        return f"coalesce(CASE lp.plan_id {whens} ELSE false END, false)"
+
+    def name_key(e, sp_, pl):
+        return (f"CASE WHEN {pl} THEN concat(lower(trim({e})), '|', lower(trim(coalesce({sp_}, ''))))"
+                f" ELSE {e} END")
+
+    def norm_key(e, sp_, pl):
+        return (f"CASE WHEN {pl} THEN {_alt_jv_norm_sql('concat(' + e + ', chr(32), coalesce(' + sp_ + ', chr(32)))')}"
+                f" ELSE {_alt_jv_norm_sql(e)} END")
     # Trino inlines every CTE reference, and atr_routed re-runs passes 1-4, so
     # it is read exactly once: typed and routed rows share one relation and the
     # by-name / by-norm / by-amount (R02) matches are window lookups over it.
@@ -2113,29 +2143,39 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
     w = "OVER (PARTITION BY c.ack_id)"
     return f"""
         atr_routed AS ({routed_sql}),
+        atr_label_plans AS (
+            SELECT DISTINCT ack_id, plan_id FROM {glue_db}.plan_asset_allocation
+            WHERE plan_id IN ({plan_ids})
+        ),
         atr_typed AS (
             SELECT s.ack_id, s.raw_entity_name, s.raw_sponsor_name, s.plan_investment_amt,
                    s.validation_status, s.asset_type, s._mgr,
                    CASE WHEN {stock_lp} THEN 'partnership interest' ELSE lower(trim(s.asset_type)) END AS atype,
                    CAST(s.plan_investment_amt AS double) AS amt_d,
                    trim(regexp_replace(coalesce(s.raw_sponsor_name, ''), '(\\s+[\\d,.]+)+\\s*$', '')) AS sponsor_clean,
-                   {_alt_jv_norm_sql('s.raw_entity_name')} AS norm,
+                   {norm_key('s.raw_entity_name', 's.raw_sponsor_name', plan_label('s'))} AS norm,
+                   {name_key('s.raw_entity_name', 's.raw_sponsor_name', plan_label('s'))} AS nkey,
+                   {plan_label('s')} AS plabel,
                    CASE WHEN {stock_lp} THEN {lp_nm}
                         WHEN {_alt_jv_strong_sql(stripped)} THEN {stripped}
                         ELSE lower(s.raw_entity_name) END AS nm,
                    false AS is_r,
                    {stock_lp} AS stock_lp
             FROM {source} s
+            LEFT JOIN atr_label_plans lp ON lp.ack_id = s.ack_id
             WHERE lower(trim(s.asset_type)) IN ({routed_types}) OR {stock_lp}
             UNION ALL
             SELECT r.ack_id, r.raw_entity_name, NULL, NULL, NULL, NULL, NULL, NULL,
                    CAST(r.plan_investment_amt AS double), NULL,
-                   {_alt_jv_norm_sql('r.raw_entity_name')}, NULL, true, false
+                   {norm_key('r.raw_entity_name', 'r.raw_sponsor_name', plan_label('r'))},
+                   {name_key('r.raw_entity_name', 'r.raw_sponsor_name', plan_label('r'))},
+                   {plan_label('r')}, NULL, true, false
             FROM atr_routed r
+            LEFT JOIN atr_label_plans lp ON lp.ack_id = r.ack_id
         ),
         atr_flag AS (
             SELECT u.*,
-                max(CASE WHEN u.is_r THEN 1 ELSE 0 END) OVER (PARTITION BY u.ack_id, u.raw_entity_name) AS by_name,
+                max(CASE WHEN u.is_r THEN 1 ELSE 0 END) OVER (PARTITION BY u.ack_id, u.nkey) AS by_name,
                 max(CASE WHEN u.is_r THEN 1 ELSE 0 END) OVER (PARTITION BY u.ack_id, u.norm) AS by_norm,
                 -- nearest routed amount on each side; R02 holds iff either is within tolerance
                 last_value(CASE WHEN u.is_r THEN u.amt_d END) IGNORE NULLS OVER (
@@ -2161,12 +2201,12 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
                     WHEN abs(c.r_lo - c.amt_d) <= greatest(1e0, 1e-4 * c.amt_d)
                       OR abs(c.r_hi - c.amt_d) <= greatest(1e0, 1e-4 * c.amt_d) THEN 'R02'
                     WHEN length(c.norm) >= 6 AND c.by_norm = 1 THEN 'R03'
-                    WHEN {label(n)} AND c.sponsor_clean <> '' AND NOT {label(sp)}
+                    WHEN ({label(n)} OR c.plabel) AND c.sponsor_clean <> '' AND NOT {label(sp)}
                       AND {_alt_jv_norm_sql('c.sponsor_clean')} <> c.norm
                       AND NOT (regexp_like({sp}, '^[a-z&.\\s]{{2,20}}$')
                                AND regexp_like(trim({sp}), '^\\S+(\\s+\\S+)?$')
                                AND NOT regexp_like({sp}, '{ALT_JV_STRONG_REGEX}')) THEN 'R04'
-                    WHEN {label(n)} THEN 'R05'
+                    WHEN {label(n)} OR c.plabel THEN 'R05'
                     WHEN c.atype = 'partnership interest'
                       AND (regexp_like({n}, '{ALT_ASSET_TYPE_STOCK_REGEX}')
                            OR regexp_like({n}, '{ALT_PRIVATE_STAKE_REGEX}'))
@@ -2328,10 +2368,10 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
     asset_type_pass = _alt_asset_type_pass_sql(
         glue_db, "entity_mgr_lookup",
         " UNION ALL ".join(
-            f"SELECT ack_id, raw_entity_name, plan_investment_amt FROM {cte}"
+            f"SELECT ack_id, raw_entity_name, raw_sponsor_name, plan_investment_amt FROM {cte}"
             for cte in ("override_matches", "phrase_matched_rows", "debt_carveout_matched_rows",
                         "brand_matched_rows", "sponsor_matched_rows")
-        ) + f" UNION ALL SELECT ack_id, raw_entity_name, plan_investment_amt"
+        ) + f" UNION ALL SELECT ack_id, raw_entity_name, raw_sponsor_name, plan_investment_amt"
             f" FROM {glue_db}.{target_table} WHERE ack_id IN ({ids})",
         _alt_vehicle_case_sql,
     ).strip()
