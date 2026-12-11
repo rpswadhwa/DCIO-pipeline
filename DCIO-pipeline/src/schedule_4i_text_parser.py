@@ -355,6 +355,10 @@ See Attached amounts. The summary has no category column, so the registry's
 row_asset_types types its funds. First seen on Boilermaker-Blacksmith National
 Pension Trust (ack 20251014060650NAL0001055651001, pp.31-47): 28 summary
 lines and 632 securities, $7.31B; limited partnerships and LLCs $1,826,941,787.
+Its 2025 print (2026-12-11) splits an amount's first digit off ("1 ,295,857",
+"5 06,290,663"); the pieces are rejoined on the summary, detail and closing
+lines, so the run ends at the detail's closing line (pp.32-39) instead of
+running into the copy at pp.87-94.
 
 A twenty-eighth layout, "category_rate_totals" (2026-10-17), prints its column
 header "(a) lessor or similar party or maturity value (d) Cost (e) Current
@@ -1351,10 +1355,18 @@ PLAN_PARSERS = {
     # (cert JV is $1,561,195,321), Cayman exempted companies -> Hedge Fund, pooled
     # separate accounts, the 103-12 entity and the CTFs. The detail's text layer
     # drops each description's first letter ("HLMGOLD POOL") (2026-10-16).
+    # 2025 print (ack 20261015142431NAL0009587168001, pp.32-39, copy pp.87-94;
+    # 2026-12-11): the NAV note's equity LLCs ($970,301,827 = Acadian + Parametric
+    # + NIS Preferred Stock + NIS Total Absolute Return) and fixed-income LLCs
+    # ($391,511,892 = NIS Core Fixed Income + NIS High Yield + Partners Group) tie
+    # to the dollar -> Partnership Interest; TPG Twin Brook DLI Evergreen is the
+    # Cayman exempted LP the note calls Hedge.
     "486168020-001": {"name": "Boilermaker-Blacksmith National Pension Trust", "layout": "summary_attached",
                       "start_heading": r"^BOILERMAKER-BLACKSMITH\s+NATIONAL\s+PENSION\s+TRUST$",
                       "row_asset_types": [
                           (r"Securities\s+Lending", "Short-Term Investment Fund"),
+                          (r"^National\s+Investment\s+Services\b", "Partnership Interest"),
+                          (r"^TPG\s+Twin\s+Brook\b", "Hedge Fund"),
                           (r"^(?:EnTrust|American\s+Strategic|The\s+Carlyle\s+Group|Prudential\s+PRISA\s+II|"
                            r"ULLICO\s+ULLICO\s+Infrastructure|HIG\s+HIG|First\s+Reserve)\b", "Partnership Interest"),
                           (r"^(?:Hancock\s+(?:Timber|Agriculture)|Timberland\s+Inv\s+Resources|Parametric|Acadian|"
@@ -2402,6 +2414,25 @@ _SA_DETAIL_COLUMNS_RE = re.compile(r"^PAR\s+VALUE\s+Description\s+Cost\s+Market\
 _SA_ATTACHED_RE = re.compile(r"\bSee\s+Attached$", re.I)
 # The attached detail ends on its total, printed as a bare "<cost> <value>" line.
 _SA_CLOSING_RE = re.compile(r"^(?:\$\s+)?\d[\d,]*\s+(?:\$\s+)?\d[\d,]*$", re.M)
+# pdfplumber splits an amount's first digit off ("1 ,295,857", "5 06,290,663") in
+# Boilermaker's 2025 print (2026-12-11): a lone digit before a comma-grouped tail
+# among a line's last four tokens is rejoined when the result groups by thousands.
+_SA_SPLIT_TAIL_RE = re.compile(r"^,?\d{0,2}(?:,\d{3})+$")
+
+
+def _sa_join_split_amounts(line: str) -> str:
+    tokens = line.split()
+    i = max(0, len(tokens) - 4)
+    while i < len(tokens) - 1:
+        a, b = tokens[i], tokens[i + 1]
+        joined = a + b
+        if re.fullmatch(r"\d", a) and _SA_SPLIT_TAIL_RE.match(b) and re.fullmatch(r"\d{1,3}(?:,\d{3})+", joined):
+            tokens[i:i + 2] = [joined]
+        else:
+            i += 1
+    return " ".join(tokens)
+
+
 _SA_PAGE_NUMBER_RE = re.compile(r"^\(\d+\)$")
 # sch_h_category (Liberty Mutual Retirement Benefit Plan, 2026-10-16).
 # Last line of every page's column header; holdings start below it.
@@ -3210,6 +3241,8 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if layout == "typed_maturity_rate":
                     _decode_calibri_cids(page)
                 text = _nhr_text(page) if layout == "nt_held_regions" else _upright_text(page)
+                if layout == "summary_attached":
+                    text = "\n".join(_sa_join_split_amounts(l) for l in text.splitlines())
                 if start is None and header_re.search(text) and any(
                         re.match(start_heading, h, re.I) for h in _headings(text, layout)):
                     start = page_num
@@ -9078,8 +9111,8 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
             start = next((j + 1 for j, l in enumerate(lines) if columns_re.match(l)), None)
             if start is None:
                 return None
-            bodies[page_num] = [l for l in lines[start:] if l and not _SA_PAGE_NUMBER_RE.match(l)
-                                and not l.startswith("* Indicates")]
+            bodies[page_num] = [_sa_join_split_amounts(l) for l in lines[start:] if l
+                                and not _SA_PAGE_NUMBER_RE.match(l) and not l.startswith("* Indicates")]
 
     summary = {"heading": "Summary", "asset_type": "", "partial": False,
                "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None}
