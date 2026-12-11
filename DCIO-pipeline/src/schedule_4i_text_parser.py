@@ -632,8 +632,25 @@ PLAN_PARSERS = {
     "131502798-020": {"name": "American Airlines Master Fixed Benefit Pension Trust", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
     # Boeing: the whole Investment Control Pool list (2026-10-15).
+    # (2026-12-10) 2025 filing (pp.26-103, 4,700 rows, $45.32B = printed total) ends on "TOTAL MASTER TRUST
+    # INVESTMENTS" (now in _FCV_TOTAL_RE); before that the page finder found no pages and the plan fell back to
+    # the generic extractor, whose rows carry no type and never routed (alts 1 row vs $10.4B for 2024). Rows
+    # below are tried before _FCV_ASSET_TYPES: issuer bonds whose names hold "LP" / "PARTNERS" / "LIMITED"
+    # (PLAINS ALL AMERICAN PIPELINE LP / PAA FINANCE CORP CALLABLE ...), names cut at the line end
+    # ("... COMMON", "DAVIDSON KEMPNER DISTRESSED OPPORTUNITIES"), and Capital Guardian's unit trust.
     "910425694-062": {"name": "Boeing Employee Retirement Plans Master Trust", "layout": "flat_cost_value",
-                      "start_heading": r"^INVESTMENT\s+CONTROL\s+POOL$"},
+                      "start_heading": r"^INVESTMENT\s+CONTROL\s+POOL$",
+                      "row_asset_types": [
+                          (r"\bCALLABLE\b|\bDDTL\b|\bTL\d?\s+\d{1,2}/\d{4}$|\bFINANC(?:E|ING)\b.*\b(?:CORP|INC|LLC)\b|"
+                           r"^TENGIZCHEVROIL\b|^GAST\s+MIDCO\b", "Bond"),
+                          (r"\bCOMMON$|^SCHLUMBERGER\s+LIMITED$|^TORQUEST\s+PARTNERS\s+INC$", "Common Stock"),
+                          (r"^JPMCB\s+LIQUIDITY\b", "Short-Term Investment Fund"),
+                          (r"^CAPITAL\s+GUARDIAN\s+INTERNATIONAL\s+EQUITY\s+FUND\s+UNIT\b", "Common/Collective Trust Fund"),
+                          (r"^DAVIDSON\s+KEMPNER\s+DISTRESSED\b", "Hedge Fund"),
+                          (r"^OAKTREE\s+GLOBAL\s+CREDIT\b", "Partnership Interest")],
+                      # Value ties to the dollar; cost is $270 short because tiny MBS rows print split
+                      # cost digits ("GNMA II MORTPASS ... PN# 003001 7 4 72" = cost 74, value 72).
+                      "cost_tolerance": 500.0},
     # Twin City Hospitals - Minnesota Nurses Association Pension Plan: pp.25-26,
     # one untyped list; rows typed by the vehicle groups of the plan's NAV note
     # (pp.14-16), each group's total = its line on the statement of net assets
@@ -1808,7 +1825,9 @@ _FCV_TOTAL_RE = re.compile(r"^Total\s+investments\b|^Total\s+assets\s+held\s+at\
                            # Twin City's bare "Total $ <cost> $ <value>" (2026-10-17).
                            r"|^Total\s+\$\s*\d[\d, ]*\s+\$\s*\d[\d, ]*$"
                            # ExxonMobil's unlabeled "<par> <cost> <value>" (2026-10-17).
-                           r"|^\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+$", re.I | re.M)
+                           r"|^\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+$"
+                           # Boeing 2025 (2026-12-10).
+                           r"|^TOTAL\s+MASTER\s+TRUST\s+INVESTMENTS\b", re.I | re.M)
 # Koch prints no total; its list ends at the page before the next schedule.
 _FCV_NEXT_SCHEDULE_RE = re.compile(r"Schedule\s+of\s+Assets\s+\(Acquired\s+and\s+Disposed", re.I)
 # Page number "- 27 -" and the party-in-interest legend.
@@ -3476,7 +3495,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                       PLAN_PARSERS.get(plan_id, {}).get("running_totals", False),
                                       PLAN_PARSERS.get(plan_id, {}).get("shs_split", False),
                                       PLAN_PARSERS.get(plan_id, {}).get("rate_column", False),
-                                      PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
+                                      PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1),
+                                      PLAN_PARSERS.get(plan_id, {}).get("cost_tolerance", 1.0))
     if layout == "cpa_total_lines":
         return _parse_cpa_total_lines(pdf_path, page_nums)
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -4361,7 +4381,7 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                            row_types: Optional[List] = None, word_lines: bool = False,
                            bare_grand: bool = False, skip: str = "", running_totals: bool = False,
                            shs_split: bool = False, rate_column: bool = False,
-                           amount_scale: int = 1) -> Optional[Dict]:
+                           amount_scale: int = 1, cost_tolerance: float = 1.0) -> Optional[Dict]:
     """parse_schedule_4i_pages for the flat_cost_value layout. The first page
     must carry the column header and the last the "Total investments" line.
     untyped_as (registry) types rows no name pattern matched, for a list whose
@@ -4378,7 +4398,8 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
     rate_column (registry): every row prints "<rate> [<maturity>]" before its
     amounts, a dividend yield for stocks ("0.000" for funds); both are cut
     from the name; word_lines is needed too, as extract_text splits digits. amount_scale (registry): amounts are in this many dollars
-    (ExxonMobil, 2026-10-17)."""
+    (ExxonMobil, 2026-10-17). cost_tolerance (registry): dollars the
+    cost sum may miss the printed cost total by; value must still tie to $1 (Boeing 2025, 2026-12-10)."""
     skip_re = re.compile(skip) if skip else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
@@ -4422,6 +4443,10 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 grand_total = t[1][-2:]
                 continue
             if _FCV_TOTAL_RE.match(line):
+                # A stray space can split the leading digit off a total: Boeing 2025 prints
+                # "$ 4 5,323,636,889" for $45,323,636,889 (2026-12-10).
+                t = _trailing_nums(re.sub(r"(?<![\d,])(\d) (\d{1,2}(?:,\d{3})+)(?![\d,])", r"\1\2", clean),
+                                   n_amounts) or t
                 if t:
                     grand_total = t[1][-2:]
                 continue
@@ -4482,7 +4507,7 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
     section["cost_diff"] = None if grand_total is None else section["cost"] - grand_total[0]
     section["value_diff"] = None if grand_total is None else section["value"] - grand_total[1]
     section["reconciled"] = None if grand_total is None else (
-        abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= 1.0)
+        abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= cost_tolerance)
     return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": section["reconciled"]}
 
