@@ -570,6 +570,20 @@ emitted. The print names no fund types, so the registry types single tickers
 Justworks Employment Group 401(k) (ack 20261015162424NAL0009748080001, p.8):
 45 funds = $5,464,875,703.32.
 
+A forty-fourth layout, "type_label_totals" (2026-12-11), prints the column
+header once, on the first page ("... maturity value Cost Current value", then
+"(in 000's)"), and later pages carry rows only. An amount-less line after a
+section total is a section heading; inside a section it is the first line of
+a wrapped row. A row ends "<type label> [$] <cost> [$] <value>", the label
+from the registry's row_labels, which also type the row ("-" or em dash = nil
+cost). A line with two $ amounts and no label closes the section ("TOTAL
+<heading>", or the heading repeated); "TOTAL PLAN INVESTMENTS ..." is the
+grand total. "CUSIP: <id>" lines are skipped. Amounts are in thousands
+(amount_scale); totals reconcile in printed units within total_tolerance.
+First seen on Medtronic Retirement Plan Master Trust (ack
+20260217155438NAL0007504147001, pp.2-5): partnership units $1,253,089K = its
+certified JV; grand total $3,974,171K.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -627,6 +641,23 @@ PLAN_PARSERS = {
     # windows (SDBEMP, SDBEMR) and GWNQ20, the 2.350% guaranteed account. DGCXX
     # is a money-market fund (kept out of the MF table by policy). Every other
     # ticker is a mutual fund.
+    # Medtronic Retirement Plan Master Trust (2026-12-11): U.S. Bank print in
+    # thousands, each row carrying its type label. Certified JV $1,253,089K =
+    # partnership units; certified 103-12 $139,105K = Acadian International Small
+    # Cap; certified CIT $2,402,815K = the two commingled-trust sections less
+    # Acadian. Only p.2 had been read before (no partnership rows).
+    "410793183-008": {"name": "Medtronic Retirement Plan Master Trust",
+                      "layout": "type_label_totals",
+                      "start_heading": r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$",
+                      "amount_scale": 1000, "total_tolerance": 3,
+                      "row_labels": [
+                          (r"Money Market", "Money Market Fund"),
+                          (r"Common Stock", "Common Stock"),
+                          (r"Mutual Funds", "Mutual Fund"),
+                          (r"(?:Equity|Fixed Income) Commingled Trusts", "Common/Collective Trust Fund"),
+                          (r"Partnership Units", "Partnership Interest")],
+                      "row_asset_types": [
+                          (r"^ACADIAN INTERNATIONAL SMALL CAP FUND$", "103-12 Investment Entity")]},
     "462283648-333": {"name": "Justworks Employment Group 401(k)",
                       "layout": "ticker_cost_value",
                       "start_heading": r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$",
@@ -3303,6 +3334,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if start is not None:
                     run.append(page_num)
         return run
+    if layout == "type_label_totals":
+        # Header on the first page only: run from start_heading's page to the grand total.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None:
+                    if re.search(start_heading, text, re.M) and _TLT_COLUMNS_RE.search(text):
+                        start = page_num
+                    else:
+                        continue
+                run.append(page_num)
+                if _TLT_GRAND_RE.search(text):
+                    return run
+                if len(run) >= 60:
+                    return []
+        return []
     if layout == "ticker_cost_value":
         # Title and columns on every page: run from start_heading's page to TOTALS.
         with pdfplumber.open(pdf_path) as pdf:
@@ -3601,6 +3648,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_leading_category(pdf_path, page_nums)
     if layout == "issuer_dollar_totals":
         return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "type_label_totals":
+        return _parse_type_label_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
         return _parse_ticker_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fidelity_net_trust":
@@ -8506,6 +8555,123 @@ def _parse_fidelity_net_trust(pdf_path: str, page_nums: List[int], options: Opti
         section["reconciled"] = abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_TLT_COLUMNS_RE = re.compile(r"maturity value\s+Cost\s+Current value$", re.M | re.I)
+_TLT_UNITS_RE = re.compile(r"^\(in 000'?s\)(?:\s+\(in 000'?s\))*$", re.I)
+_TLT_GRAND_RE = re.compile(r"^TOTAL PLAN INVESTMENTS\b.*?\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M | re.I)
+_TLT_TOTAL_RE = re.compile(r"^(.*?)\s*\$\s*([\d,]+|—|-)\s+\$\s*([\d,]+)$")
+_TLT_AMOUNTS = r"\s+\$?\s*([\d,]+|—|-)\s+\$?\s*([\d,]+)$"
+
+
+def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the type_label_totals layout (see module
+    docstring). The first page must carry start_heading and the column header."""
+    options = options or {}
+    labels = options.get("row_labels", [])
+    row_types = options.get("row_asset_types", [])
+    scale = options.get("amount_scale", 1)
+    tolerance = options.get("total_tolerance", 1)
+    start_heading = options.get("start_heading", "")
+    row_re = re.compile(r"^(\*\s*)?(.*?)\s*(" + "|".join(f"(?:{pat})" for pat, _ in labels) + ")" + _TLT_AMOUNTS) \
+        if labels else None
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    if row_re is None or not page_nums:
+        return None
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for i, page_num in enumerate(page_nums):
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            if i == 0:
+                if not any(re.search(start_heading, l) for l in lines):
+                    return None
+                head = next((j for j, l in enumerate(lines) if _TLT_COLUMNS_RE.search(l)), None)
+                if head is None:
+                    return None
+                lines = lines[head + 1:]
+            bodies[page_num] = [l for l in lines if l and not _TLT_UNITS_RE.match(l)]
+
+    def num(x):
+        return 0.0 if x in ("—", "-") else float(x.replace(",", ""))
+
+    sections, pages, unparsed = [], [], []
+    current, pending, grand_total = None, [], None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None or re.match(r"^CUSIP:\s*\S+$", line):
+                continue
+            grand = _TLT_GRAND_RE.match(line)
+            if grand:
+                grand_total = [num(grand.group(1)) * scale, num(grand.group(2)) * scale]
+                continue
+            row = row_re.match(line) if current is not None else None
+            if row:
+                name = " ".join(pending + [row.group(2)]).strip()
+                pending = []
+                label = row.group(3)
+                cost, value = num(row.group(4)), num(row.group(5))
+                asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)), "") \
+                    or next(t for pat, t in labels if re.fullmatch(pat, label))
+                current["rows"] += 1
+                current["cost"] += cost
+                current["value"] += value
+                mapped_rows.append({
+                    "issuer_name": name,
+                    "investment_description": label,
+                    "asset_type": asset_type,
+                    "asset_type_source": "row",
+                    "par_value": "",
+                    "cost": _fmt(cost * scale),
+                    "current_value": _fmt(value * scale),
+                    "units_or_shares": "",
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": current["heading"],
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            total = _TLT_TOTAL_RE.match(line)
+            if total and current is not None and not pending:
+                cost, value = num(total.group(2)), num(total.group(3))
+                current["subtotal"] = [cost * scale, value * scale]
+                current["cost_diff"] = (current["cost"] - cost) * scale
+                current["value_diff"] = (current["value"] - value) * scale
+                current["reconciled"] = abs(current["value"] - value) <= tolerance \
+                    and abs(current["cost"] - cost) <= tolerance
+                for key in ("cost", "value"):
+                    current[key] *= scale
+                sections.append(current)
+                current = None
+                continue
+            if not re.search(r"\d\s*$|\$", line):
+                if current is None:
+                    current = {"heading": line, "asset_type": "", "partial": False, "rows": 0, "cost": 0.0,
+                               "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None,
+                               "reconciled": None}
+                else:
+                    pending.append(line)
+                continue
+            unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if current is not None or pending:
+        unparsed.append({"page_number": page_nums[-1],
+                         "line": f"unclosed section {current['heading'] if current else ''} {' '.join(pending)}"})
+    grand_reconciled = grand_total is not None and not unparsed and bool(sections) \
+        and all(s["reconciled"] for s in sections) \
+        and abs(sum(s["subtotal"][1] for s in sections) - grand_total[1]) <= tolerance * scale \
+        and abs(sum(s["value"] for s in sections) - grand_total[1]) <= tolerance * scale * len(sections)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
