@@ -1135,12 +1135,15 @@ PLAN_PARSERS = {
                       "start_heading": r"^FirstEnergy\s+Corp\.\s+Master\s+Pension\s+Plan$", "row_rounding": True},
     # Elliott's two plans: one page each, cash plus shares of Elliott International
     # Limited, the offshore feeder into Elliott's hedge fund = cert JV (2026-10-16).
+    # The 2025 prints flag every character non-upright (2026-12-11).
     "853352943-001": {"name": "Elliott Money Purchase Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Elliott\s+Money\s+Purchase\s+Pension\s+Plan$",
-                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")]},
+                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")],
+                      "upright_chars": True},
     "853352943-002": {"name": "Elliott Section 401(k) Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Elliott\s+Section\s+401\(k\)\s+Plan$",
-                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")]},
+                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")],
+                      "upright_chars": True},
     # Lone Pine Capital 401(k): p.19, values only; limited partnerships = cert JV.
     # A typed copy follows on p.20 (2026-10-16).
     "311679699-001": {"name": "Lone Pine Capital LLC 401(k) Profit Sharing Plan", "layout": "typed_maturity_rate",
@@ -2562,7 +2565,8 @@ _TMR_COLUMNS_RE = re.compile(r"^\(a\)\s+Identity\s+of\s+issuer,\s+borrower,\s+le
                              # National Retirement Fund's Legacy Plan (2026-10-17).
                              r"|^Lessor\s+or\s+Similar\s+Party\s+Amount\s+Shares\s+Rate\s+Date\s+Cost\s+Value$"
                              # Elliott's two plans (2026-10-16).
-                             r"|^Lessor\s+or\s+Similar\s+Party\s+Collateral,\s+Par\s+or\s+Maturity\s+Value\s+Cost\s+Value$"
+                             # 2025 prints the "(a)" before it (2026-12-11).
+                             r"|^(?:\(a\)\s+)?Lessor\s+or\s+Similar\s+Party\s+Collateral,\s+Par\s+or\s+Maturity\s+Value\s+Cost\s+Value$"
                              # Lone Pine's and H-E-B's value-only schedules (2026-10-16).
                              r"|^Identity\s+of\s+Issuer,\s+Borrower,\s+Lessor\s+or\s+Similar\s+Party\s+Fair\s+Value$"
                              r"|^Lessor,\s+or\s+Similar\s+Party\s+Investment/Number\s+of\s+Shares\s+Value$"
@@ -3666,8 +3670,15 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         fcv_word_lines = layout == "flat_cost_value" and any(
             o.get("word_lines") for o in PLAN_PARSERS.values()
             if o.get("layout") == layout and o.get("start_heading") == start_heading)
+        # Elliott 2025 flags every character non-upright without rotating it (2026-12-11).
+        tmr_upright = layout == "typed_maturity_rate" and any(
+            o.get("upright_chars") for o in PLAN_PARSERS.values()
+            if o.get("layout") == layout and o.get("start_heading") == start_heading)
         with pdfplumber.open(pdf_path) as pdf:
             for page_num, page in enumerate(pdf.pages, start=1):
+                if tmr_upright:
+                    for c in page.chars:
+                        c["upright"] = True
                 if layout == "typed_maturity_rate":
                     _decode_calibri_cids(page)
                 text = _nhr_text(page) if layout == "nt_held_regions" else (
@@ -6680,6 +6691,9 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
         here and in find_schedule_4i_pages (NRF Legacy's common stocks close
         with "$ <cost> $ <value>", Carpenters NorCal's grand total; its own
         reads "Total investments $ ..."; 2026-10-17).
+      upright_chars: the filer flags every character non-upright without
+        rotating the page; they are read as upright, here and in
+        find_schedule_4i_pages (Elliott 2025, 2026-12-11).
     A heading ending "(continued)" or "- Continued" (Abbott - AbbVie) reopens
     its section if still open; a closed section's heading printed again opens
     a new section (USAA's 401(h) account repeats the pension's headings)."""
@@ -6713,6 +6727,9 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
         for page_num in page_nums:
             if not 1 <= page_num <= len(pdf.pages):
                 return None
+            if options.get("upright_chars"):
+                for c in pdf.pages[page_num - 1].chars:
+                    c["upright"] = True
             # Padding spaces drawn over digits split "24,894" into "2 4,894".
             page = _decode_calibri_cids(pdf.pages[page_num - 1])
             text_lines[page_num] = _drop_overlapping_spaces(page).extract_text_lines(
