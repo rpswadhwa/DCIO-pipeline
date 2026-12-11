@@ -1007,8 +1007,14 @@ PLAN_PARSERS = {
                       "start_heading": r"^THE\s+CITIGROUP\s+PENSION\s+PLAN$"},
     # 3M Employee Retirement Income Plan: pp.22-115, rows rounded to the dollar
     # under unrounded totals; partnership = cert JV (2026-10-16).
+    # 2025 filing (2026-12-11): the printed partnership cost subtotal 1,584,602,951 is
+    # $36,157,175 under the printed row costs (all 114 rows checked against the PDF;
+    # value foots to $1 = cert JV $2,165,986,859), and the printed grand cost leaves
+    # out the -$647.3M repo cost. Cost is never loaded, so the grand check is value-only.
     "410417775-002": {"name": "3M Employee Retirement Income Plan", "layout": "typed_maturity_rate",
-                      "start_heading": r"^3M\s+Employee\s+Retirement\s+Income\s+Plan$", "row_rounding": True},
+                      "start_heading": r"^3M\s+Employee\s+Retirement\s+Income\s+Plan$", "row_rounding": True,
+                      "subtotal_cost_errata": {"PARTNERSHIP/JOINT VENTURE INTEREST": -36157175.0},
+                      "grand_cost_check": False},
     # FirstEnergy Corp. Master Pension Plan: pp.19-67 (printed again later), text in
     # Calibri glyph ids; rows rounded under unrounded totals; partnership = cert JV
     # (2026-10-16).
