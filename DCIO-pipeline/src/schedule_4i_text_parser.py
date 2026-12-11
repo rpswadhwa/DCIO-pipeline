@@ -627,6 +627,22 @@ splits the party column from the investment. First seen on Intermountain Health
 investment company funds $2,548,242K = its certified mutual funds; grand total
 $7,973,708K.
 
+A forty-eighth layout, "dash_total_shares" (2026-12-11), repeats its title
+block (ending "Form 5500, Schedule H, Line 4i") and a column header ending
+"Asset A Current Value" on every page. Categories open on a heading from the
+registry's category_headings and close on "Total – <category> [$ <value>]"
+(the amount may sit on the next line). Rows end "[<shares>|—] [$] <value>". An
+amount-less line is held: a row whose text is only a rate ("3.32%") takes the
+last held line as its name (stable value wrappers print name, then rate and
+value, then underlying funds), and a row whose last held line starts with "*"
+is that line's wrapped tail. Rows after the last category stand alone (typed
+by row_asset_types); "* Notes Receivable from Participants" is loans (not
+emitted). "Total Assets Held at End of Year $ <value>" is the grand total; a
+second printed copy after it is not read. First seen on The Consolidated
+Edison Thrift Savings Plan (ack 20260924170335NAL0013836784001, pp.23-28):
+mutual funds $913,023,241 (certified $1,665.7M also counts the synthetic
+GICs' underlying bond funds, $752,678,360); grand total $7,307,725,844.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -728,6 +744,22 @@ PLAN_PARSERS = {
     # registered funds' sub-group as CITs. Registered investment company funds tie
     # to the certified $2,548,242K. The Principal Stability Fund is the plan's
     # stable value fund (wrapped IGT accounts).
+    # Consolidated Edison Thrift Savings Plan (2026-12-11): the generic read kept
+    # 2 of 6 mutual funds ($55.6M; PRIMECAP $789.5M missing). GICs and the
+    # synthetic GIC wrappers are its stable value; the certified $1,665.7M MF
+    # counts the wrappers' Vanguard bond funds too.
+    "135009340-004": {"name": "Consolidated Edison Thrift Savings Plan",
+                      "layout": "dash_total_shares",
+                      "start_heading": r"^Schedule of Assets \(Held at End of Year\) Supplemental Schedule$",
+                      "category_headings": [
+                          (r"^Guaranteed Insurance Contracts$", "Stable Value Fund"),
+                          (r"^Guaranteed Synthetic Contracts$", "Stable Value Fund"),
+                          (r"^Mutual Funds$", "Mutual Fund"),
+                          (r"^Common Collective Trusts$", "Common/Collective Trust Fund")],
+                      "row_asset_types": [
+                          (r"\bMoney Market Fund$", "Money Market Fund"),
+                          (r"^Brokerage Accounts$", "Self-Directed Brokerage Account"),
+                          (r"^Consolidated Edison Common Stock$", "Employer Stock")]},
     "870269232-002": {"name": "Intermountain Health 401(k) Plan",
                       "layout": "colon_subgroup_totals",
                       "start_heading": r"^Schedule H, Line 4i . Schedule of Assets \(Held at End of Year\)$",
@@ -3475,6 +3507,23 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _PTS_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "dash_total_shares":
+        # Title block on every page: run from start_heading's page to the grand
+        # total (a second printed copy is not read).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_DTS_TITLE_RE.search(text) and _DTS_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return []
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _DTS_GRAND_RE.search(text):
+                        return run
+        return []
     if layout == "party_total_suffix":
         # Title on the first page only: run from start_heading's page to the bare
         # "$ <value>" grand total (a second printed copy is not read).
@@ -3808,6 +3857,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_label_totals":
         return _parse_type_label_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "dash_total_shares":
+        return _parse_dash_total_shares(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_subgroup_totals":
         return _parse_colon_subgroup_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "party_total_suffix":
@@ -9176,6 +9227,153 @@ def _parse_colon_subgroup_totals(pdf_path: str, page_nums: List[int], options: O
     grand_reconciled = grand_total is not None and not unparsed and bool(top) \
         and all(s["reconciled"] for s in sections) \
         and abs(sum(s["value"] for s in top) + loose_value + loans - grand_total[1]) <= tolerance * scale
+    if loose is not None:
+        loose["subtotal"] = [None, loose["value"]]
+        loose["value_diff"], loose["reconciled"] = 0.0, grand_reconciled
+        sections.append(loose)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_DTS_TITLE_RE = re.compile(r"Form 5500, Schedule H, Line 4i$", re.M)
+_DTS_COLUMNS_RE = re.compile(r"Asset A Current Value$", re.M)
+_DTS_GRAND_RE = re.compile(r"^Total Assets Held at End of Year\s+\$\s*(\d{1,3}(?:,\d{3})*)$", re.M)
+_DTS_TOTAL_RE = re.compile(r"^Total\s+[–-]\s+(.+?)(?:\s+\$\s*(\d{1,3}(?:,\d{3})*))?$")
+_DTS_BARE_RE = re.compile(r"^\$\s*(\d{1,3}(?:,\d{3})*)$")
+_DTS_VALUE_RE = re.compile(r"^(.*?)(?:^|\s)\$?\s*(\d{1,3}(?:,\d{3})*)$")
+_DTS_SHARES_RE = re.compile(r"^(.*?)\s*(?:^|\s)(\d{1,3}(?:,\d{3})*|—)$")
+_DTS_RATE_RE = re.compile(r"^(\d+\.\d+)%(?:\s+to\s+\d+\.\d+%)?$")
+_DTS_NOTES_RE = re.compile(r"^\*?\s*Notes Receivable from Participants\b", re.I)
+_DTS_FOOTER_RE = re.compile(r"^(?:\d{1,3}|A Cost not required|\* Denotes a party-in-interest)$")
+
+
+def _parse_dash_total_shares(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the dash_total_shares layout (see module
+    docstring). Every page must carry the title block and column header."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    categories = options.get("category_headings", [])
+    tolerance = float(options.get("total_tolerance", 1))
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _DTS_COLUMNS_RE.search(l)), None)
+            if start is None or not any(_DTS_TITLE_RE.search(l) for l in lines[:start]):
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l and not _DTS_FOOTER_RE.match(l)]
+
+    def new_section(heading, asset_type):
+        return {"heading": heading, "asset_type": asset_type, "partial": False, "rows": 0, "cost": 0.0,
+                "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+
+    def close(section, printed):
+        section["subtotal"] = [None, printed]
+        section["value_diff"] = section["value"] - printed
+        section["reconciled"] = abs(section["value_diff"]) <= tolerance
+        sections.append(section)
+
+    sections, pages, unparsed = [], [], []
+    current, loose, pending = None, None, None
+    held, loans, grand_total = [], 0.0, None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            if pending is not None:
+                # "Total – <category>" with its amount on the next line
+                bare = _DTS_BARE_RE.match(line)
+                if bare:
+                    close(pending, float(bare.group(1).replace(",", "")))
+                else:
+                    unparsed.append({"page_number": page_num, "line": f"no total for {pending['heading']}: {line}"})
+                pending = None
+                continue
+            grand = _DTS_GRAND_RE.match(line)
+            if grand:
+                grand_total = [None, float(grand.group(1).replace(",", ""))]
+                continue
+            total = _DTS_TOTAL_RE.match(line)
+            if total:
+                held = []
+                if current is None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                elif total.group(2):
+                    close(current, float(total.group(2).replace(",", "")))
+                else:
+                    pending = current
+                current = None
+                continue
+            cat = next((t for pat, t in categories if re.match(pat, line)), None)
+            if cat is not None:
+                if current is not None:
+                    unparsed.append({"page_number": page_num, "line": f"unclosed section {current['heading']}"})
+                current, held = new_section(line, cat), []
+                continue
+            amount = _DTS_VALUE_RE.match(line)
+            if not amount:
+                held.append(line)
+                continue
+            text, value = amount.group(1).strip(), float(amount.group(2).replace(",", ""))
+            shares = ""
+            sh = _DTS_SHARES_RE.match(text)
+            if sh and sh.group(1):
+                text, shares = sh.group(1).strip(), sh.group(2)
+            rate = _DTS_RATE_RE.match(text)
+            if rate or not text:
+                if not held:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                text = held[-1]
+            elif held and held[-1].startswith("*"):
+                text = f"{held[-1]} {text}"
+            held = []
+            if _DTS_NOTES_RE.match(text):
+                loans += value
+                continue
+            text = text.lstrip("*").strip()
+            owner = current
+            if owner is None:
+                if loose is None:
+                    loose = new_section("", "")
+                owner = loose
+            asset_type = next((t for pat, t in row_types if re.search(pat, text, re.I)), "")
+            source = "row" if asset_type else ("section" if owner["asset_type"] else "none")
+            asset_type = asset_type or owner["asset_type"]
+            owner["rows"] += 1
+            owner["value"] += value
+            mapped_rows.append({
+                "issuer_name": text,
+                "investment_description": "",
+                "asset_type": asset_type,
+                "asset_type_source": source,
+                "par_value": "",
+                "cost": "",
+                "current_value": _fmt(value),
+                "units_or_shares": "" if shares in ("", "—") else _fmt(_num(shares)),
+                "asset_identifier": "",
+                "interest_rate": rate.group(1) if rate else "",
+                "maturity_date": "",
+                "section_heading": owner["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if current is not None or pending is not None:
+        unparsed.append({"page_number": page_nums[-1], "line": f"unclosed {(current or pending)['heading']}"})
+    loose_value = loose["value"] if loose else 0.0
+    grand_reconciled = grand_total is not None and not unparsed and bool(sections) \
+        and all(s["reconciled"] for s in sections) \
+        and abs(sum(s["value"] for s in sections) + loose_value + loans - grand_total[1]) <= tolerance
     if loose is not None:
         loose["subtotal"] = [None, loose["value"]]
         loose["value_diff"], loose["reconciled"] = 0.0, grand_reconciled
