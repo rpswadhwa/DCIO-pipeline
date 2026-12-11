@@ -541,6 +541,20 @@ registry's row_asset_types types every fund from the audit note. First seen on
 Comcast Corporation Employee Savings Plans Master Trust (ack
 20261009082321NAL0033674880001, pp.1-3): rows + loans = $24,249,979,439.76.
 
+A forty-second layout, "issuer_dollar_totals" (2026-12-11), is titled
+"Schedule H, line 4i - Schedule of Assets" with columns "Description of
+Investment Shares Current Value" and no cost column. An amount-less line is an
+issuer heading; each row repeats it: "[*]<issuer> <fund> <shares> <value>".
+A bare "$ <value>" line closes the section. A "Notes Receivable from
+Participants" block ends in "$<value>" (loans, not emitted), and the next bare
+"$<value>" is the grand total. A page whose text repeats an earlier page
+(the filer printed the schedule twice) is skipped. The print names no fund types,
+so the registry types each issuer section (section_asset_types) and single
+funds (row_asset_types, checked first). First seen on Wellington Retirement
+and Pension Plan (ack 20261002152327NAL0012841443001, pp.18-23; pp.21-23 repeat pp.18-20):
+sections $1,188,962,566 + $1,423,544,486 + $925,251,047 + loans $6,676,021 =
+$3,544,434,120.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -593,6 +607,23 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # Wellington Retirement and Pension Plan (2026-12-11): issuer sections, no
+    # fund types printed. Its certified mutual funds $1,170,166,758 = the Vanguard
+    # section $1,188,962,566 less Retirement Savings Trust(1) $18,795,808, which
+    # footnote (1) calls a Vanguard collective trust. Wellington Trust Company
+    # Pooled Funds and the State Street Target Retirement series are CITs. The two
+    # Vanguard money-market funds are typed Money Market Fund (kept out of the MF
+    # table by policy).
+    "300835489-003": {"name": "Wellington Retirement and Pension Plan",
+                      "layout": "issuer_dollar_totals",
+                      "start_heading": r"^Schedule H, line 4i - Schedule of Assets$",
+                      "row_asset_types": [
+                          (r"\bRetirement Savings Trust\b", "Common/Collective Trust Fund"),
+                          (r"\b(?:Federal MM|Money Market)$", "Money Market Fund")],
+                      "section_asset_types": [
+                          (r"^Vanguard Group of Investment Companies$", "Mutual Fund"),
+                          (r"^Wellington Trust Company Pooled Funds$", "Common/Collective Trust Fund"),
+                          (r"^State Street Investment Management$", "Common/Collective Trust Fund")]},
     # Comcast master trust: Fidelity "Summary of Net Trust Assets", no fund types
     # printed (2026-12-11). Types come from the plan's audit note (Comcast
     # Retirement-Investment Plan 2025, note 4/6), which ties to the dollar:
@@ -3201,6 +3232,20 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                         if m and m.group(1) == m.group(2):
                             return run
         return []
+    if layout == "issuer_dollar_totals":
+        # Title and columns on every page: the run of such pages from start_heading's page.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_IDT_TITLE_RE.search(text) and _IDT_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return run
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+        return run
     if layout == "fidelity_net_trust":
         # Title on every page: run from start_heading's page to "NET ASSETS".
         with pdfplumber.open(pdf_path) as pdf:
@@ -3481,6 +3526,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_titled_category_pages(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "leading_category":
         return _parse_leading_category(pdf_path, page_nums)
+    if layout == "issuer_dollar_totals":
+        return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fidelity_net_trust":
         return _parse_fidelity_net_trust(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fmv_cost_summary":
@@ -8384,6 +8431,120 @@ def _parse_fidelity_net_trust(pdf_path: str, page_nums: List[int], options: Opti
         section["reconciled"] = abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_IDT_TITLE_RE = re.compile(r"^Schedule H, line 4i - Schedule of Assets$", re.M | re.I)
+_IDT_COLUMNS_RE = re.compile(r"^Description of Investment\s+Shares\s+Current Value$", re.M)
+_IDT_ROW_RE = re.compile(r"^\*?(.+?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+)$")
+_IDT_TOTAL_RE = re.compile(r"^\$\s*([\d,]+)$")
+_IDT_NOTES_RE = re.compile(r"^\*?Notes Receivable from Participants$", re.I)
+_IDT_NOTES_END_RE = re.compile(r"\$\s*([\d,]+)$")
+_IDT_FOOTER_RE = re.compile(r"^(?:\d{1,3}|\* Party-in-interest.*|\(\d\) .*|Cost column .*|Party)$")
+
+
+def _parse_issuer_dollar_totals(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the issuer_dollar_totals layout (see module
+    docstring). Every page must carry the title and column header."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    section_types = options.get("section_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies, seen = {}, set()
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _IDT_COLUMNS_RE.match(l)), None)
+            if start is None or not any(_IDT_TITLE_RE.match(l) for l in lines[:start]):
+                return None
+            body = [l for l in lines[start:] if l]
+            key = "\n".join(body)
+            bodies[page_num] = [] if key in seen else body     # the same page printed twice
+            seen.add(key)
+
+    sections, pages, unparsed = [], [], []
+    current, notes, loans, grand_total = None, None, 0.0, None
+
+    def close(total):
+        current["subtotal"] = [None, total]
+        current["value_diff"] = current["value"] - total
+        current["reconciled"] = abs(current["value_diff"]) <= 1.0
+        sections.append(current)
+
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None or _IDT_FOOTER_RE.match(line):
+                continue
+            total = _IDT_TOTAL_RE.match(line)
+            if notes is not None:
+                end = _IDT_NOTES_END_RE.search(line)
+                if end:
+                    loans += float(end.group(1).replace(",", ""))
+                    notes = None
+                continue
+            if total:
+                value = float(total.group(1).replace(",", ""))
+                if current is not None:
+                    close(value)
+                    current = None
+                else:
+                    grand_total = [None, value]
+                continue
+            if _IDT_NOTES_RE.match(line):
+                notes = line
+                continue
+            row = _IDT_ROW_RE.match(line)
+            if row and current is not None:
+                name = row.group(1).strip()
+                head = current["heading"]
+                fund = name[len(head):].strip() if name.lower().startswith(head.lower()) else name
+                fund = re.sub(r"\(\d\)$", "", fund).strip()
+                value = float(row.group(3).replace(",", ""))
+                asset_type = next((t for pat, t in row_types if re.search(pat, fund, re.I)), "")
+                source = "row" if asset_type else ("section" if current["asset_type"] else "none")
+                asset_type = asset_type or current["asset_type"]
+                current["rows"] += 1
+                current["value"] += value
+                mapped_rows.append({
+                    "issuer_name": f"{head} {fund}".strip(),
+                    "investment_description": "",
+                    "asset_type": asset_type,
+                    "asset_type_source": source,
+                    "par_value": "",
+                    "cost": "",
+                    "current_value": _fmt(value),
+                    "units_or_shares": row.group(2).replace(",", ""),
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": head,
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            if current is None and not re.search(r"\d", line):
+                heading = line.lstrip("*").strip()
+                current = {"heading": heading,
+                           "asset_type": next((t for pat, t in section_types if re.search(pat, heading, re.I)), ""),
+                           "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                           "cost_diff": None, "value_diff": None, "reconciled": None}
+                continue
+            unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if current is not None:
+        unparsed.append({"page_number": page_nums[-1], "line": f"unclosed section {current['heading']}"})
+    grand_reconciled = grand_total is not None and not unparsed and bool(sections) \
+        and all(s["reconciled"] for s in sections) \
+        and abs(sum(s["value"] for s in sections) + loans - grand_total[1]) <= 1.0
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
