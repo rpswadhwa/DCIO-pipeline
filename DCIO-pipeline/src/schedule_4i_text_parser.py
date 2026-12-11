@@ -643,6 +643,19 @@ Edison Thrift Savings Plan (ack 20260924170335NAL0013836784001, pp.23-28):
 mutual funds $913,023,241 (certified $1,665.7M also counts the synthetic
 GICs' underlying bond funds, $752,678,360); grand total $7,307,725,844.
 
+A forty-ninth layout, "type_phrase_xx" (2026-12-11), prints the title
+"Schedule H, line 4i-Schedule of Assets (Held at End of Year)" and a column
+header ending "par, or maturity value) Cost Value". Rows end "<type phrase>
+xx [$] <value>" (cost "xx" = participant-directed); the type phrase
+("Interest in registered investment companies", "... common/collective
+trusts", "Interest-bearing cash", "Interest in other investments") gives the
+type. A bare amount line closes the block of rows above it (a split digit
+"1 ,199,431,380" is rejoined). Rows after the last bare amount stand alone.
+"* Participant Loans" is loans (not emitted); "* Denotes" ends the schedule.
+No grand total is printed. First seen on the ManTech International 401(k)
+Plan (ack 20261015180758NAL0009970960001, p.19): registered investment
+companies $1,199,431,380.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -793,6 +806,12 @@ PLAN_PARSERS = {
                           (r"Partnership Units", "Partnership Interest")],
                       "row_asset_types": [
                           (r"^ACADIAN INTERNATIONAL SMALL CAP FUND$", "103-12 Investment Entity")]},
+    "221852179-002": {"name": "ManTech International 401(k) Plan",
+                      "layout": "type_phrase_xx",
+                      "start_heading": r"^Schedule H, line 4i-Schedule of Assets \(Held at End of Year\)$",
+                      "row_asset_types": [
+                          (r"^Fidelity Government Money Market$", "Money Market Fund"),
+                          (r"^Fidelity Brokerage Link$", "Self-Directed Brokerage Account")]},
     "462283648-333": {"name": "Justworks Employment Group 401(k)",
                       "layout": "ticker_cost_value",
                       "start_heading": r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$",
@@ -3566,6 +3585,18 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _QCV_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "type_phrase_xx":
+        # Title and columns on one page; the schedule ends on "* Denotes".
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None and re.search(start_heading, text, re.M) and _TPX_COLUMNS_RE.search(text):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _TPX_END_RE.search(text):
+                        return run
+        return []
     if layout == "ticker_cost_value":
         # Title and columns on every page: run from start_heading's page to TOTALS.
         with pdfplumber.open(pdf_path) as pdf:
@@ -3874,6 +3905,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_party_total_suffix(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "qty_caret_value":
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "type_phrase_xx":
+        return _parse_type_phrase_xx(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
         return _parse_ticker_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fidelity_net_trust":
@@ -8985,6 +9018,117 @@ def _parse_ticker_cost_value(pdf_path: str, page_nums: List[int], options: Optio
         grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_TPX_COLUMNS_RE = re.compile(r"par, or maturity value\) Cost Value$", re.M)
+_TPX_END_RE = re.compile(r"^\* Denotes a party-in-interest", re.M)
+_TPX_TYPES = [("Interest in registered investment companies", "Mutual Fund"),
+              ("Interest in common/collective trusts", "Common/Collective Trust Fund"),
+              ("Interest-bearing cash", "Cash"),
+              ("Interest in other investments", "Other Investments")]
+_TPX_ROW_RE = re.compile(r"^(\*\s*)?(.+?)\s+(" + "|".join(re.escape(t) for t, _ in _TPX_TYPES)
+                         + r")\s+xx\s+\$?\s*([\d,]+)$")
+_TPX_SUBTOTAL_RE = re.compile(r"^(\d{1,3}(?:\s?,\d{3})+)$")
+_TPX_LOANS_RE = re.compile(r"^\*?\s*Participant Loans\b", re.I)
+
+
+def _parse_type_phrase_xx(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the type_phrase_xx layout (see module
+    docstring). Lines from the column header to "* Denotes" are read; the
+    loans line and its continuation are not emitted."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    phrase_types = dict(_TPX_TYPES)
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies, seen_header = {}, False
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _TPX_COLUMNS_RE.search(l)), None)
+            if start is None:
+                if not seen_header:
+                    return None
+                start = 0
+            seen_header = True
+            bodies[page_num] = [l for l in lines[start:] if l]
+
+    def new_section():
+        return {"heading": "", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0, "value": 0.0,
+                "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+
+    sections, section = [], new_section()
+    pages, unparsed, done, in_loans = [], [], False, False
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if done:
+                continue
+            if _TPX_END_RE.match(line):
+                done = True
+                continue
+            if _TPX_LOANS_RE.match(line):
+                in_loans = True
+                continue
+            row = _TPX_ROW_RE.match(line)
+            if row:
+                in_loans = False
+                name = row.group(2).strip()
+                value = float(row.group(4).replace(",", ""))
+                phrase_type = phrase_types[row.group(3)]
+                asset_type = next((t for pat, t in row_types if re.search(pat, name)), "") or phrase_type
+                if section["rows"] and section["asset_type"] != phrase_type:
+                    sections.append(section)
+                    section = new_section()
+                section["heading"] = section["heading"] or row.group(3)
+                section["asset_type"] = phrase_type
+                section["rows"] += 1
+                section["value"] += value
+                mapped_rows.append({
+                    "issuer_name": name,
+                    "investment_description": "",
+                    "asset_type": asset_type,
+                    "asset_type_source": "row" if asset_type != phrase_type else "section",
+                    "par_value": "",
+                    "cost": "",
+                    "current_value": _fmt(value),
+                    "units_or_shares": "",
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": row.group(3),
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            subtotal = _TPX_SUBTOTAL_RE.match(line)
+            if subtotal and section["rows"] and not in_loans:
+                amount = float(subtotal.group(1).replace(" ", "").replace(",", ""))
+                section["subtotal"] = [amount]
+                section["value_diff"] = section["value"] - amount
+                section["reconciled"] = abs(section["value_diff"]) <= 1.0
+                sections.append(section)
+                section = new_section()
+                continue
+            if in_loans:
+                continue
+            unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if section["rows"]:
+        # rows after the last bare amount stand alone (no subtotal printed)
+        sections.append(section)
+    grand_reconciled = None
+    if done:
+        grand_reconciled = not unparsed and all(s["reconciled"] is not False for s in sections) \
+            and any(s["reconciled"] for s in sections)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
+            "grand_total": None, "grand_reconciled": grand_reconciled}
 
 
 _PTS_COLUMNS_RE = re.compile(r"^\(a\) Lessor or Similar Party Collateral, Par or Maturity Value Cost Value$", re.M)
