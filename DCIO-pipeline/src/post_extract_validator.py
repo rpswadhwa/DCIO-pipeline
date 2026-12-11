@@ -1627,9 +1627,14 @@ ALT_SKIP_TYPES_PLANS: Dict[str, Tuple[str, ...]] = {
 # staging's 114 partnership-interest rows tie to it; the name rules dropped A & Q
 # Diversified Neutral Alpha ($248.8M), Blue Water Energy 1-A, SOF-11 and VantagePoint
 # 2006 ($134.9M left out in all, 2026-12-11).
+# UC Health Retirement Plan (colon_heading_totals, p.23): "Alternative investments:"
+# $163,293,773 = cert JV, incl. LGIMA Long Duration US Credit Fund LLC ($118.6M) and
+# Altrinsic International Equity Collective Fund, which R07 (long-only) would drop
+# (2026-12-11).
 ALT_PRINTED_TYPE_PLANS: Dict[str, Tuple[str, ...]] = {
     "410793183-008": ("partnership interest",),
     "410417775-002": ("partnership interest",),
+    "311435820-006": ("partnership interest",),
 }
 ALT_JV_CASH_REGEX = r"^\s*cash\b|\bcash\s+held\b|\bcash\s+equivalents?\b"
 ALT_JV_SECURITY_REGEX = (

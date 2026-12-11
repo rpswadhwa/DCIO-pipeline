@@ -33,3 +33,10 @@ def test_3m_partnership_section_routes_on_printed_type():
     # ($248.8M) and peers had been dropped by the name rules (2026-12-11).
     assert ALT_PRINTED_TYPE_PLANS["410417775-002"] == ("partnership interest",)
     assert "WHEN '410417775-002' THEN lower(trim(s.asset_type)) IN ('partnership interest')" in _sql()
+
+
+def test_uc_health_alternative_section_routes_on_printed_type():
+    # UC Health Retirement Plan 2025: "Alternative investments:" $163,293,773 = cert JV, incl.
+    # LGIMA Long Duration US Credit Fund ($118.6M), a long-only name (2026-12-11).
+    assert ALT_PRINTED_TYPE_PLANS["311435820-006"] == ("partnership interest",)
+    assert "WHEN '311435820-006' THEN lower(trim(s.asset_type)) IN ('partnership interest')" in _sql()

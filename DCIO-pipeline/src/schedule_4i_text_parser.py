@@ -1252,6 +1252,17 @@ PLAN_PARSERS = {
                           (r"commingled\s+funds", "Common/Collective Trust Fund"),
                           (r"^private\s+equity$", "Partnership Interest"),
                           (r"^real\s+estate$", "Real Estate")]},
+    # UC Health Retirement Plan: p.23 of the 2025 filing (State Street-certified).
+    # "Mutual funds:" $84,522,826 = cert MF (the filer counts its ETFs there);
+    # "Alternative investments:" $163,293,773 = cert JV. Amounts split after the
+    # first digit ("1 18,583,406") (2026-12-11).
+    "311435820-006": {"name": "UC Health Retirement Plan", "layout": "colon_heading_totals",
+                      "start_heading": r"^EIN\s+#31-1435820\s+Plan\s+#006$",
+                      "join_split_digits": True, "join_lead_digit": True,
+                      "section_types": [
+                          (r"^cash\s+equivalents$", "Cash"),
+                          (r"^mutual\s+funds$", "Mutual Fund"),
+                          (r"^alternative\s+investments$", "Partnership Interest")]},
     # NextEra Energy, Inc. Employee Pension Plan: pp.106-144 of the 2025 filing,
     # BNY rows "[*] <name> <units> Shares <cost> <value>" under "<Category>:"
     # headings; limited partnerships $1,885,673,514 = cert JV (2026-12-11).
@@ -2771,13 +2782,17 @@ _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+
                              r"|^\(a\)\s+\(b\)\s+Identity\s+of\s+Issue,.*\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$"
                              # NextEra Energy Employee Pension Plan (2026-12-11).
                              r"|^Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+Share/\s+Units\s+"
-                             r"Cost\s+Current\s+value$", re.M)
+                             r"Cost\s+Current\s+value$"
+                             # UC Health Retirement Plan, Clark Schaefer print (2026-12-11).
+                             r"|^\(a\)\s+Lessor,\s+or\s+Similar\s+Party\s+Shares/Par\s+Cost\s+Current\s+Value$", re.M)
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
 _CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
-# NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11).
-_CHT_GRAND_LABEL_RE = re.compile(r"^Grand\s+Total$|^Total\s+Investments\s+\(Held\s+at\s+End\s+of\s+Year\)$", re.I)
+# NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11);
+# UC Health with a bare "Total investments $ 2 01,023,047 $ 2 50,665,445" (split digits, 2026-12-11).
+_CHT_GRAND_LABEL_RE = re.compile(r"^Grand\s+Total$|^Total\s+Investments(?:\s+\(Held\s+at\s+End\s+of\s+Year\))?$", re.I)
 _CHT_GRAND_RE = re.compile(r"(?m)^(?:Grand\s+Total\s+|Total\s+Investments\s+\(Held\s+at\s+End\s+of\s+Year\)\s+)?"
-                           r"\$\s*[\d,]+\s+\$\s*[\d,]+$")
+                           r"\$\s*[\d,]+\s+\$\s*[\d,]+$"
+                           r"|^Total\s+investments\s+\$\s*\d[\d ,]*\s+\$\s*\d[\d ,]*$")
 _CHT_WRAPPED_RE = re.compile(r"\b(?:CUSIP|SEDOL):$")
 # A row's trailing "CUSIP: <id>" / "SEDOL: ^ <id>" (2026-10-20): moved to asset_identifier,
 # since the staging writer drops every name containing CUSIP/SEDOL as a continuation-line
@@ -8439,9 +8454,13 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
         untotalled collateral sub-headings and its auditor-report footer).
       join_split_digits: rejoin an amount split before a comma ("$ 4 ,174,818").
       row_rounding: rows print rounded to the dollar under unrounded totals,
-        so a section may drift by half a dollar per row."""
+        so a section may drift by half a dollar per row.
+      join_lead_digit: rejoin an amount split after its first digit ("1 18,583,406",
+        "9 6,520,000"; UC Health 2026-12-11). Plan option only: a one-digit units
+        figure printed before an amount would be merged into it."""
     options = options or {}
     join_split = options.get("join_split_digits", False)
+    join_lead = options.get("join_lead_digit", False)
     row_rounding = options.get("row_rounding", False)
     units_word = options.get("units_word")
     skip_re = re.compile(options["skip_lines"], re.I) if options.get("skip_lines") else None
@@ -8486,6 +8505,8 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                 break
             if join_split:
                 line = re.sub(r"(\d) (,\d{3})", r"\1\2", line)
+            if join_lead:
+                line = re.sub(r"(?<![\d,.])(\d) (\d{0,2},\d{3})", r"\1\2", line)
             toks = [tok for tok in line.split() if tok != "$"]
             if units_word:
                 toks = [tok for i, tok in enumerate(toks)
@@ -8503,7 +8524,8 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                 if is_open():
                     unparsed.append({"page_number": page_num, "line": line})
                     continue
-                heading = clean[:-1].strip()
+                # UC Health marks certified headings "** Mutual funds:" (2026-12-11).
+                heading = re.sub(r"^[*^]+\s*", "", clean[:-1].strip())
                 asset_type = _section_type(section_types, heading)
                 current = {"heading": heading, "asset_type": asset_type, "partial": False, "rows": 0,
                            "cost": 0.0, "value": 0.0, "subtotal": None, "cost_diff": None,
@@ -8532,7 +8554,8 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             t3 = _trailing_nums(clean, 3)
             title, units, (cost, value) = (t3[0], t3[1][0], t3[1][1:]) if t3 else (t2[0], None, t2[1])
             # "*" marks a party in interest, "^" an investment the trustee does not certify.
-            title = re.sub(r"^[*^]+\s*", "", title)
+            # UC Health prints "*, **" (party in interest, certified) (2026-12-11).
+            title = re.sub(r"^[*^]+(?:\s*,\s*[*^]+)*\s*", "", title)
             ident = _CHT_ID_RE.search(title)
             if ident:
                 title = title[:ident.start()].strip()
