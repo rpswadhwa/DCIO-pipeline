@@ -17,9 +17,14 @@ FILE_NAME = "printed_mf_rows.json"
 _MF_TYPES = frozenset({"mutual fund", "index fund", "etf", "target date fund"})   # = validator MF_ASSET_TYPES
 
 
-def write_printed_mf_rows(supplemental_pages: list, output_dir: str) -> int:
-    """Writes {pdf_stem: [[page, row_id], ...]} for rows typed MF from their own line. Returns count."""
+def write_printed_mf_rows(supplemental_pages: list, output_dir: str, extra_keys=()) -> int:
+    """Writes {pdf_stem: [[page, row_id], ...]} for rows typed MF from their own line. Returns count.
+
+    extra_keys: (pdf_stem, page, row_id) typed MF by the filing's own wording elsewhere -- a note
+    line naming them mutual funds whose amount they add up to (statement_headings, 2026-12-10)."""
     out = {}
+    for stem, pg, rid in extra_keys or ():
+        out.setdefault(stem, []).append([str(pg), str(rid)])
     for page in supplemental_pages or []:
         stem = page.get("pdf_stem")
         if not stem:

@@ -164,6 +164,63 @@ def fit_type_totals(rows: list, totals: set) -> list:
     return out
 
 
+# (2026-12-10) Washington University Retirement Savings Plan 2025: the schedule (p19) prints each
+# CREF account as "College Retirement Equities Fund variable annuities", but the plan's own
+# fair-value note (p17) prints "CREF Mutual Funds 1,348,324,060" -- exactly the 10 CREF accounts
+# other than CREF Money Market, which the note counts under "Money Market Funds". User (2026-12-10):
+# when the filing itself calls them mutual funds and the dollars prove which rows it means, our
+# code should type them MF ("if you see evidence like you mentioned then shouldn't our code
+# automatically put them as MF"). The note wins over the row's printed type ONLY on an exact match.
+# No blanket CREF rule: Columbia/NYU/Georgetown never print "mutual fund" for CREF (parked).
+_NOTE_MF_LINE = re.compile(
+    r"^\W*([A-Za-z][\w&\-]*(?:\s+[A-Za-z][\w&\-]*){0,2}?)\s+mutual\s+funds?\b[\s:$]*"
+    r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{5,}(?:\.\d+)?)", re.I)
+_NOTE_LABEL_STOP = frozenset({"other", "total", "all", "the", "and", "registered", "investment",
+                              "investments", "in", "of", "money", "market", "index", "retail",
+                              "institutional", "level"})
+# Rows a "<name> Mutual Funds" note line may retype: fund-like vehicles the row text did not
+# call a mutual fund. Never stock, bonds, loans, CITs, guaranteed contracts.
+_NOTE_RETYPE_FROM = frozenset({"", "variable annuity contract", "separate account"})
+_MONEY_MARKET = re.compile(r"money\s*(?:market|mkt)", re.I)
+
+
+def note_mf_lines(front: list) -> list:
+    """[(label words, value in dollars, scale, page)] for 'CREF Mutual Funds 1,348,324,060' note lines."""
+    out = []
+    for i, text, scale in front:
+        for line in text.splitlines():
+            m = _NOTE_MF_LINE.match(line.strip())
+            if not m:
+                continue
+            words = m.group(1).split()
+            if any(w.lower() in _NOTE_LABEL_STOP for w in words):
+                continue
+            out.append((words, float(m.group(2).replace(",", "")) * scale, scale, i))
+    return out
+
+
+def fit_note_mf_lines(rows: list, lines: list) -> list:
+    """Types MF the rows a note line names, when they add up to its amount; returns [(row, old, total, page)].
+
+    Candidates: rows typed blank / variable annuity / separate account whose name starts with the
+    note's label words. All of them must add up to the amount (money-market candidates may be left
+    out, as notes count those under money market funds). No match: nothing changes."""
+    for words, total, scale, pg in lines:
+        lead = re.compile(r"^\W*" + r"\s+".join(re.escape(w) for w in words) + r"\b", re.I)
+        cands = [r for r in rows if (r.get("asset_type") or "").strip().lower() in _NOTE_RETYPE_FROM
+                 and _value(r) > 0
+                 and (lead.match(r.get("issuer_name") or "") or lead.match(r.get("investment_description") or ""))]
+        for pick in (cands, [r for r in cands if not _MONEY_MARKET.search(
+                f"{r.get('issuer_name') or ''} {r.get('investment_description') or ''}")]):
+            if pick and abs(sum(_value(r) for r in pick) - total) <= scale / 2 * (len(pick) + 1) + 1:
+                out = []
+                for r in pick:
+                    out.append((r, r.get("asset_type") or "", total, pg))
+                    r["asset_type"] = "Mutual Fund"
+                return out
+    return []
+
+
 def heading_for(name: str, value, entries: list):
     """(type, page) when name and value match statements lines under exactly one heading, else None."""
     try:
@@ -205,8 +262,12 @@ def retype_rows(rows: list, entries: list, printed=lambda r: False) -> list:
     return changes
 
 
-def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_info_map: dict) -> int:
-    """Runs the rule on the pipeline database's investments, once per PDF. Returns rows changed."""
+def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_info_map: dict,
+                                note_mf_keys: list = None) -> int:
+    """Runs the rule on the pipeline database's investments, once per PDF. Returns rows changed.
+
+    note_mf_keys: when given, gets (pdf_stem, page, row_id) of rows typed MF by a note line, so the
+    validator treats them like a printed mutual-fund type (src/printed_types.py)."""
     from .load_db import _fallback_sponsor_ein
     by_stem = {}
     for p in supplemental_pages:
@@ -240,11 +301,13 @@ def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_inf
                 [ein] + pages)
             rows = [dict(zip(("id", "issuer_name", "investment_description", "asset_type", "current_value",
                               "page_number", "row_id"), r)) for r in cur.fetchall()]
-            if not any(not r["asset_type"] or r["asset_type"].strip().lower() in _MF_TYPES for r in rows):
+            note_cands = any((r["asset_type"] or "").strip().lower() in _NOTE_RETYPE_FROM for r in rows)
+            if not note_cands and not any(not r["asset_type"] or r["asset_type"].strip().lower() in _MF_TYPES
+                                          for r in rows):
                 continue
             try:
                 front = front_pages(d["pdf"], set(pages),
-                                    statements_only=all(r["asset_type"] for r in rows))
+                                    statements_only=all(r["asset_type"] for r in rows) and not note_cands)
             except Exception as exc:
                 print(f"    [statement_headings] {stem}: front pages not read ({exc})")
                 continue
@@ -263,5 +326,14 @@ def apply_statement_headings_db(db_path: str, supplemental_pages: list, plan_inf
                 print(f"    [statement_headings] {stem} p{row['page_number']} "
                       f"{row['investment_description'] or row['issuer_name']!r}: blank -> {t} "
                       f"(blank rows add up to the {t} total {total:,.0f} printed on page {pg})")
+            # Then a note line naming a group as mutual funds ("CREF Mutual Funds 1,348,324,060").
+            for row, old, total, pg in fit_note_mf_lines(rows, note_mf_lines(front)):
+                cur.execute("UPDATE investments SET asset_type = ? WHERE id = ?", ("Mutual Fund", row["id"]))
+                changed += 1
+                if note_mf_keys is not None:
+                    note_mf_keys.append((stem, row["page_number"], row["row_id"]))
+                print(f"    [statement_headings] {stem} p{row['page_number']} "
+                      f"{row['investment_description'] or row['issuer_name']!r}: {old or 'blank'} -> Mutual Fund "
+                      f"(note line on page {pg} calls them mutual funds; rows add up to {total:,.0f})")
         conn.commit()
     return changed

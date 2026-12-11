@@ -953,9 +953,10 @@ def main():
 
     # (2026-11-29) Last typing rule: rows every rule above left blank, or typed MF by a guess, take
     # the heading their fund sits under on the same PDF's statements page (Paychex). See statement_headings.
+    _note_mf_keys = []   # rows a note line calls mutual funds -> kept MF like a printed type
     try:
         from .statement_headings import apply_statement_headings_db
-        _sh = apply_statement_headings_db(db_path, supplemental_pages, plan_info_map)
+        _sh = apply_statement_headings_db(db_path, supplemental_pages, plan_info_map, _note_mf_keys)
         if _sh:
             print(f"  [statement_headings] {_sh} row(s) typed from statements-page headings")
     except Exception as _sh_exc:
@@ -967,7 +968,7 @@ def main():
     # fund" (EY p20 "Fidelity Growth Company Commingled Pool ... Mutual fund", $2.45B lost).
     try:
         from .printed_types import write_printed_mf_rows
-        _pm = write_printed_mf_rows(supplemental_pages, output_dir)
+        _pm = write_printed_mf_rows(supplemental_pages, output_dir, _note_mf_keys)
         print(f"  [printed_types] {_pm} row(s) print a mutual-fund type on the row")
     except Exception as _pm_exc:
         print(f"  [printed_types] skipped due to error: {_pm_exc}")
