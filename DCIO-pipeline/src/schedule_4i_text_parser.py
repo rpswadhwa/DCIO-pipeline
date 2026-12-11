@@ -1456,7 +1456,12 @@ PLAN_PARSERS = {
                       "start_heading": r"^ExxonMobil\s+Pension\s+Plan$",
                       "rate_column": True, "amount_scale": 1000, "word_lines": True,
                       "skip": r"^RATE\s+DATE\s+SHARES\s+VALUE$|^\(000.s\)",
+                      # 2026-12-11: 2025 print (pp.52-64) - the "MFO PIMCO" portfolios
+                      # ($579.0M) and the Northern Treasury money market fund ($3.2M) are
+                      # the statement's registered investment companies ($582M).
                       "row_asset_types": [
+                          (r"^MFB\s+NORTHERN\s+INSTL\s+FDS\s+TREAS", "Money Market Fund"),
+                          (r"^MFO\s+PIMCO\b", "Mutual Fund"),
                           (r"(?i)^(?:HORSLEY\s+BRIDGE|HARBOURVEST|DOVER\s+STREET|SECONDARY\s+OVERFLOW)\b",
                            "Partnership Interest"),
                           (r"^CF\s", "Common/Collective Trust Fund"),
@@ -3655,11 +3660,18 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
             total_re = next((re.compile(o["grand_re"], re.I | re.M) for o in PLAN_PARSERS.values()
                              if o.get("layout") == layout and o.get("start_heading") == start_heading
                              and o.get("grand_re")), total_re)
+        # word_lines plans are read the way their parser reads them: ExxonMobil 2025
+        # pads digits with overlapping spaces ("3 ,003,462"), so the bare grand-total
+        # line only matches once they are dropped (2026-12-11).
+        fcv_word_lines = layout == "flat_cost_value" and any(
+            o.get("word_lines") for o in PLAN_PARSERS.values()
+            if o.get("layout") == layout and o.get("start_heading") == start_heading)
         with pdfplumber.open(pdf_path) as pdf:
             for page_num, page in enumerate(pdf.pages, start=1):
                 if layout == "typed_maturity_rate":
                     _decode_calibri_cids(page)
-                text = _nhr_text(page) if layout == "nt_held_regions" else _upright_text(page)
+                text = _nhr_text(page) if layout == "nt_held_regions" else (
+                    _word_line_text(page) if fcv_word_lines else _upright_text(page))
                 if layout == "summary_attached":
                     text = "\n".join(_sa_join_split_amounts(l) for l in text.splitlines())
                 if start is None and header_re.search(text) and any(
