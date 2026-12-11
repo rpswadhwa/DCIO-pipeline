@@ -1593,6 +1593,17 @@ ALT_SKIP_TYPES_PLANS: Dict[str, Tuple[str, ...]] = {
     "900424876-502": ("partnership interest",),
     "900424876-503": ("partnership interest",),
 }
+# Plans whose schedule prints the asset type on every row, read by a plan-registered
+# parser that already drops total lines (2026-12-11). Rows of these staging types
+# route on the printed type: the name rules (R01 total word, R06 security/noise,
+# R07 long-only) are skipped; the HELD / R02 / R03 dedupes still apply.
+# Medtronic Retirement Plan Master Trust (type_label_totals): "Partnership Units"
+# on Rimrock High Income Fd Shadow ($91.4M, R07 "high income") and Oaktree EMG
+# Mkts Debt Total Return Fd Cayman LP ($29.2M, R01 "total"). Add a plan only
+# after checking its PDF. plan_id -> staging asset_types (lowercased).
+ALT_PRINTED_TYPE_PLANS: Dict[str, Tuple[str, ...]] = {
+    "410793183-008": ("partnership interest",),
+}
 ALT_JV_CASH_REGEX = r"^\s*cash\b|\bcash\s+held\b|\bcash\s+equivalents?\b"
 ALT_JV_SECURITY_REGEX = (
     r"\btreasury\b|\bt-?bills?\b|\bstrips?\b|\bnotes?\s+\d|\d+\.\d+\s*%|\bdd\s+\d|"
@@ -2132,11 +2143,17 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
     )
     label = lambda x: f"regexp_like({x}, '{ALT_JV_LABEL_REGEX}')"
     # Plan-specific label rows: see ALT_LABEL_SPONSOR_PLANS
-    plan_ids = ", ".join("'" + p + "'" for p in sorted(set(ALT_LABEL_SPONSOR_PLANS) | set(ALT_SKIP_TYPES_PLANS)))
+    plan_ids = ", ".join("'" + p + "'" for p in sorted(
+        set(ALT_LABEL_SPONSOR_PLANS) | set(ALT_SKIP_TYPES_PLANS) | set(ALT_PRINTED_TYPE_PLANS)))
     skip_whens = " ".join(
         f"WHEN '{p}' THEN lower(trim(s.asset_type)) IN ({', '.join(repr(t) for t in ts)})"
         for p, ts in sorted(ALT_SKIP_TYPES_PLANS.items()))
     skip_type = f"coalesce(CASE lp.plan_id {skip_whens} ELSE false END, false)"
+    printed_whens = " ".join(
+        f"WHEN '{p}' THEN lower(trim(s.asset_type)) IN ({', '.join(repr(t) for t in ts)})"
+        for p, ts in sorted(ALT_PRINTED_TYPE_PLANS.items()))
+    printed = (f"coalesce(CASE lp.plan_id {printed_whens} ELSE false END, false)"
+               if ALT_PRINTED_TYPE_PLANS else "false")
 
     def plan_label(alias):
         whens = " ".join(f"WHEN '{p}' THEN regexp_like(lower(trim({alias}.raw_entity_name)), '{rx}')"
@@ -2174,7 +2191,8 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
                         WHEN {_alt_jv_strong_sql(stripped)} THEN {stripped}
                         ELSE lower(s.raw_entity_name) END AS nm,
                    false AS is_r,
-                   {stock_lp} AS stock_lp
+                   {stock_lp} AS stock_lp,
+                   {printed} AS printed
             FROM {source} s
             LEFT JOIN atr_label_plans lp ON lp.ack_id = s.ack_id
             WHERE (lower(trim(s.asset_type)) IN ({routed_types}) OR {stock_lp})
@@ -2184,7 +2202,7 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
                    CAST(r.plan_investment_amt AS double), NULL,
                    {norm_key('r.raw_entity_name', 'r.raw_sponsor_name', plan_label('r'))},
                    {name_key('r.raw_entity_name', 'r.raw_sponsor_name', plan_label('r'))},
-                   {plan_label('r')}, NULL, true, false
+                   {plan_label('r')}, NULL, true, false, false
             FROM atr_routed r
             LEFT JOIN atr_label_plans lp ON lp.ack_id = r.ack_id
         ),
@@ -2210,12 +2228,15 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
                     -- JV-typed row another pass (or a kept row) already holds by name
                     WHEN c.by_name = 1 THEN 'HELD'
                     WHEN coalesce(c.amt_d, 0) <= 0 THEN 'R00'
-                    WHEN regexp_like({n}, '{ALT_JV_TOTAL_REGEX}') OR regexp_like({sp}, '{ALT_JV_TOTAL_REGEX}')
+                    WHEN NOT c.printed AND (
+                      regexp_like({n}, '{ALT_JV_TOTAL_REGEX}') OR regexp_like({sp}, '{ALT_JV_TOTAL_REGEX}')
                       OR regexp_like({n}, '{ALT_ROLLUP_POINTER_REGEX}')
-                      OR regexp_like({n}, '{ALT_ASSET_TYPE_CARRY_REGEX}') THEN 'R01'
+                      OR regexp_like({n}, '{ALT_ASSET_TYPE_CARRY_REGEX}')) THEN 'R01'
                     WHEN abs(c.r_lo - c.amt_d) <= greatest(1e0, 1e-4 * c.amt_d)
                       OR abs(c.r_hi - c.amt_d) <= greatest(1e0, 1e-4 * c.amt_d) THEN 'R02'
                     WHEN length(c.norm) >= 6 AND c.by_norm = 1 THEN 'R03'
+                    -- printed type on the row (ALT_PRINTED_TYPE_PLANS)
+                    WHEN c.printed THEN 'R08'
                     WHEN ({label(n)} OR c.plabel) AND c.sponsor_clean <> '' AND NOT {label(sp)}
                       AND {_alt_jv_norm_sql('c.sponsor_clean')} <> c.norm
                       AND NOT (regexp_like({sp}, '^[a-z&.\\s]{{2,20}}$')

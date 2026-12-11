@@ -22,7 +22,7 @@ def test_registry_labels():
 def test_held_check_scoped_to_listed_plans():
     sql = _sql()
     assert "PARTITION BY u.ack_id, u.nkey) AS by_name" in sql
-    assert "WHERE plan_id IN ('042103594-002', '900424876-502', '900424876-503', '900424876-504')" in sql
+    assert "WHERE plan_id IN ('042103594-002', '410793183-008', '900424876-502', '900424876-503', '900424876-504')" in sql
     # a row outside the listed plans keys on its own name, as before
     assert "ELSE false END, false)" in sql
     assert sql.count("LEFT JOIN atr_label_plans lp") == 2
