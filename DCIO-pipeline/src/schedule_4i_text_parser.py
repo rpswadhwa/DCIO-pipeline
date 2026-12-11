@@ -1180,7 +1180,14 @@ PLAN_PARSERS = {
                           (r"^Debt\s+securities$", "Bond"),
                           (r"^Private\s+equity\s+and\s+debt|^Real\s+estate\s+and\s+other\s+alternative",
                            "Partnership Interest"),
-                          (r"^Derivatives$", "Derivative")]},
+                          (r"^Derivatives$", "Derivative")],
+                      # Untyped "Investment funds" rows the filer certified as mutual
+                      # funds: certified MF $4,997.1M = these three + the six already
+                      # name-typed MF/CIT + Goldman Sachs Invest Partners (2026-12-11).
+                      "row_asset_types": [
+                          (r"^CAMDEN SPREAD DIVERS LDI\b", "Mutual Fund"),
+                          (r"^CC\+L Q GLB EQUITY FUND\b", "Mutual Fund"),
+                          (r"^MAN FUNDS XI SPC B USD MAN AHL TARGETRISK\b", "Mutual Fund")]},
     # The Graham Holdings Company Master Retirement Trust: the one-page p.1
     # schedule; partnership/joint venture interests $557,122,138 = cert JV (2026-10-17).
     "136666518-044": {"name": "The Graham Holdings Company Master Retirement Trust",
@@ -3961,7 +3968,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
     if layout == "typed_column_totals":
         return _parse_typed_column_totals(pdf_path, page_nums,
                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []),
-                                          PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
+                                          PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1),
+                                          PLAN_PARSERS.get(plan_id, {}).get("row_asset_types", []))
     if layout == "cusip_column_totals":
         return _parse_cusip_column_totals(pdf_path, page_nums,
                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []))
@@ -8142,11 +8150,13 @@ def _parse_category_rate_totals(pdf_path: str, page_nums: List[int],
 
 
 def _parse_typed_column_totals(pdf_path: str, page_nums: List[int], section_types=(),
-                               scale: float = 1) -> Optional[Dict]:
+                               scale: float = 1, row_types=()) -> Optional[Dict]:
     """parse_schedule_4i_pages for the typed_column_totals layout. Every page
     must carry the column header.
     section_types: [(pattern, asset_type)] searched in each category's heading.
-    scale: rows' amounts are in this many dollars; totals reconcile as printed."""
+    scale: rows' amounts are in this many dollars; totals reconcile as printed.
+    row_types: [(pattern, asset_type)] searched in a row's title; a match wins
+    over its category's type (plan-specific, 2026-12-11)."""
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -8204,11 +8214,12 @@ def _parse_typed_column_totals(pdf_path: str, page_nums: List[int], section_type
             current["rows"] += 1
             current["cost"] += cost or 0.0
             current["value"] += value or 0.0
+            row_type = next((t for pat, t in row_types if re.search(pat, title)), "")
             mapped_rows.append({
                 "issuer_name": "",
                 "investment_description": title,
-                "asset_type": current["asset_type"],
-                "asset_type_source": "heading" if current["asset_type"] else "none",
+                "asset_type": row_type or current["asset_type"],
+                "asset_type_source": "row" if row_type else ("heading" if current["asset_type"] else "none"),
                 "par_value": "",
                 "cost": _fmt(None if cost is None else cost * scale),
                 "current_value": _fmt(None if value is None else value * scale),
