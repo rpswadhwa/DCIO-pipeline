@@ -1583,6 +1583,16 @@ ALT_LABEL_SPONSOR_PLANS: Dict[str, str] = {
     "900424876-503": r"^partnership/joint venture interests$",   # UAW Chrysler Retirees Medical
     "042103594-002": r"^partn\./joint venture interests$",       # MIT Basic Retirement Plan
 }
+# Staging asset_types the asset_type pass never routes for these plans (2026-12-10).
+# UAW GM/Ford/Chrysler: every JV holding is on the label line (typed joint
+# venture); rows typed "partnership interest" are bonds/loans the PDF prints as
+# "Loan" (munis, CMOs, PRPM 144A, term loans: GM 539 rows / $641M). The plan-level
+# P1 cap had blocked them only while label rows were miscounted as held.
+ALT_SKIP_TYPES_PLANS: Dict[str, Tuple[str, ...]] = {
+    "900424876-504": ("partnership interest",),
+    "900424876-502": ("partnership interest",),
+    "900424876-503": ("partnership interest",),
+}
 ALT_JV_CASH_REGEX = r"^\s*cash\b|\bcash\s+held\b|\bcash\s+equivalents?\b"
 ALT_JV_SECURITY_REGEX = (
     r"\btreasury\b|\bt-?bills?\b|\bstrips?\b|\bnotes?\s+\d|\d+\.\d+\s*%|\bdd\s+\d|"
@@ -2122,7 +2132,11 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
     )
     label = lambda x: f"regexp_like({x}, '{ALT_JV_LABEL_REGEX}')"
     # Plan-specific label rows: see ALT_LABEL_SPONSOR_PLANS
-    plan_ids = ", ".join("'" + p + "'" for p in sorted(ALT_LABEL_SPONSOR_PLANS))
+    plan_ids = ", ".join("'" + p + "'" for p in sorted(set(ALT_LABEL_SPONSOR_PLANS) | set(ALT_SKIP_TYPES_PLANS)))
+    skip_whens = " ".join(
+        f"WHEN '{p}' THEN lower(trim(s.asset_type)) IN ({', '.join(repr(t) for t in ts)})"
+        for p, ts in sorted(ALT_SKIP_TYPES_PLANS.items()))
+    skip_type = f"coalesce(CASE lp.plan_id {skip_whens} ELSE false END, false)"
 
     def plan_label(alias):
         whens = " ".join(f"WHEN '{p}' THEN regexp_like(lower(trim({alias}.raw_entity_name)), '{rx}')"
@@ -2163,7 +2177,8 @@ def _alt_asset_type_pass_sql(glue_db: str, source: str, routed_sql: str, vehicle
                    {stock_lp} AS stock_lp
             FROM {source} s
             LEFT JOIN atr_label_plans lp ON lp.ack_id = s.ack_id
-            WHERE lower(trim(s.asset_type)) IN ({routed_types}) OR {stock_lp}
+            WHERE (lower(trim(s.asset_type)) IN ({routed_types}) OR {stock_lp})
+              AND NOT {skip_type}
             UNION ALL
             SELECT r.ack_id, r.raw_entity_name, NULL, NULL, NULL, NULL, NULL, NULL,
                    CAST(r.plan_investment_amt AS double), NULL,

@@ -26,3 +26,10 @@ def test_held_check_scoped_to_listed_plans():
     # a row outside the listed plans keys on its own name, as before
     assert "ELSE false END, false)" in sql
     assert sql.count("LEFT JOIN atr_label_plans lp") == 2
+
+
+def test_uaw_skips_partnership_interest_rows_only():
+    sql = _sql()
+    assert ("WHEN '900424876-504' THEN lower(trim(s.asset_type)) IN ('partnership interest')") in sql
+    assert "WHEN '042103594-002' THEN lower(trim(s.asset_type))" not in sql   # MIT keeps its LP rows
+    assert "AND NOT coalesce(CASE lp.plan_id" in sql
