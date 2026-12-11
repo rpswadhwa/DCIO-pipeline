@@ -584,6 +584,20 @@ First seen on Medtronic Retirement Plan Master Trust (ack
 20260217155438NAL0007504147001, pp.2-5): partnership units $1,253,089K = its
 certified JV; grand total $3,974,171K.
 
+A forty-fifth layout, "qty_caret_value" (2026-12-11), prints the title
+"SCHEDULE H, LINE 4i - SCHEDULE OF ASSETS (HELD AT END OF YEAR)" and a dashed
+rule under the column header on every page. Each row is "<name> <quantity><name
+again, maybe cut short> ^ <value>": the quantity is glued to the repeated name,
+"^" stands for the omitted cost, and the value may carry stray spaces ("3 88.46").
+An amount-less line without "^" is a section heading. A section closes on
+"[TOTAL ]<heading> <amount>" or on an amount-less "TOTAL <heading>" (cash), which
+the grand total then checks. "* Notes Receivable from Participants ... ^ <value>"
+is loans (not emitted); "TOTAL ASSETS $ <amount>" is the grand total. The registry
+types each section (section_asset_types) and single rows (row_asset_types, checked
+first). First seen on Gundersen Lutheran Employees' Retirement Plan (ack
+20261012164446NAL0003105633001, pp.18-26): registered investment companies
+$2,382,110,446.76 = its certified mutual funds; grand total $3,115,814,663.42.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -646,6 +660,24 @@ PLAN_PARSERS = {
     # partnership units; certified 103-12 $139,105K = Acadian International Small
     # Cap; certified CIT $2,402,815K = the two commingled-trust sections less
     # Acadian. Only p.2 had been read before (no partnership rows).
+    # Gundersen Lutheran Employees' Retirement Plan (2026-12-11): section headings
+    # name the 5500 categories; the registered-investment-companies section ties
+    # to the certified mutual funds to the cent ($2,382,110,446.76). First Am Gov
+    # Oblig Z ($8.8M) is a money-market fund (kept out of the MF table by policy).
+    "391606449-002": {"name": "Gundersen Lutheran Employees' Retirement Plan",
+                      "layout": "qty_caret_value",
+                      "start_heading": r"^SCHEDULE H, LINE 4i - SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$",
+                      "row_asset_types": [
+                          (r"^First Am Gov Oblig Z$", "Money Market Fund")],
+                      "section_asset_types": [
+                          (r"^NON-INTEREST BEARING CASH$|^CASH$", "Cash"),
+                          (r"^U\.S\.? Government Securities$", "Bond"),
+                          (r"^CORPORATE DEBT INSTRUMENTS", "Bond"),
+                          (r"^CORPORATE STOCKS .*COMMON$", "Common Stock"),
+                          (r"^VALUE OF INTEREST IN REGISTERED INVESTMENT COMPANIES$", "Mutual Fund"),
+                          (r"^VALUE OF FUNDS HELD IN INSURANCE COMPANY GENERAL ACCOUNT$",
+                           "Insurance General Account"),
+                          (r"^VALUE OF FUNDS HELD IN OTHER GENERAL INVESTMENTS$", "Bond")]},
     "410793183-008": {"name": "Medtronic Retirement Plan Master Trust",
                       "layout": "type_label_totals",
                       "start_heading": r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$",
@@ -3350,6 +3382,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if len(run) >= 60:
                     return []
         return []
+    if layout == "qty_caret_value":
+        # Title and dashed rule on every page: run from start_heading's page to TOTAL ASSETS.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_QCV_TITLE_RE.search(text) and _QCV_RULE_RE.search(text)):
+                    if start is not None:
+                        return run
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _QCV_GRAND_RE.search(text):
+                        return run
+        return []
     if layout == "ticker_cost_value":
         # Title and columns on every page: run from start_heading's page to TOTALS.
         with pdfplumber.open(pdf_path) as pdf:
@@ -3650,6 +3698,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_label_totals":
         return _parse_type_label_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "qty_caret_value":
+        return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
         return _parse_ticker_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "fidelity_net_trust":
@@ -8755,6 +8805,148 @@ def _parse_ticker_cost_value(pdf_path: str, page_nums: List[int], options: Optio
         section["reconciled"] = abs(section["cost_diff"]) <= 1.0 and abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_QCV_TITLE_RE = re.compile(r"^SCHEDULE H, LINE 4i - SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$", re.M)
+_QCV_RULE_RE = re.compile(r"^-{3}\s+-{20,}", re.M)
+_QCV_GRAND_RE = re.compile(r"^TOTAL ASSETS\s+\$?\s*([\d ,]+\.\d{2})$", re.M)
+_QCV_QTY_RE = re.compile(r"\s(\d{1,3}(?:,\d{3})*\.\d+)(?=\S)")
+_QCV_TOTAL_RE = re.compile(r"^(?:TOTAL\s+)?(.+?)\s+\$?\s*(\d[\d ,]*\.\d{2})$")
+_QCV_NOTES_RE = re.compile(r"^\*?\s*Notes Receivable from Participants\b", re.I)
+_QCV_FOOTER_RE = re.compile(r"^(?:- \d+ -|\* Represents .*|\^ Cost information .*)$")
+
+
+def _qcv_amount(text: str) -> float:
+    return float(text.replace("$", "").replace(" ", "").replace(",", ""))
+
+
+def _qcv_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"^total\s+", "", text.strip(), flags=re.I).lower())
+
+
+def _parse_qty_caret_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the qty_caret_value layout (see module
+    docstring). Every page must carry the title and the dashed rule."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    section_types = options.get("section_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _QCV_RULE_RE.match(l)), None)
+            if start is None or not any(_QCV_TITLE_RE.match(l) for l in lines[:start]):
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l]
+
+    sections, pages, unparsed = [], [], []
+    current, loans, grand_total = None, 0.0, None
+
+    def close(total):
+        # total None: an amount-less "TOTAL <heading>" (checked by the grand total).
+        current["subtotal"] = [None, current["value"] if total is None else total]
+        current["value_diff"] = 0.0 if total is None else current["value"] - total
+        current["reconciled"] = abs(current["value_diff"]) <= 1.0
+        sections.append(current)
+
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None or _QCV_FOOTER_RE.match(line):
+                continue
+            grand = _QCV_GRAND_RE.match(line)
+            if grand:
+                if current is not None:
+                    unparsed.append({"page_number": page_num, "line": f"unclosed section {current['heading']}"})
+                    current = None
+                grand_total = [None, _qcv_amount(grand.group(1))]
+                continue
+            if " ^ " in line:
+                left, right = line.rsplit(" ^ ", 1)
+                try:
+                    value = _qcv_amount(right)
+                except ValueError:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                if _QCV_NOTES_RE.match(left):
+                    loans += value
+                    continue
+                qty = _QCV_QTY_RE.search(left)
+                if current is None and qty:
+                    # Rows before any heading (CASH): the amount-less TOTAL line names them.
+                    current = {"heading": "", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0,
+                               "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None,
+                               "reconciled": None}
+                if not qty:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                name = left[:qty.start()].lstrip("*").strip()
+                asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)), "")
+                source = "row" if asset_type else ("section" if current["asset_type"] else "none")
+                asset_type = asset_type or current["asset_type"]
+                current["rows"] += 1
+                current["value"] += value
+                mapped_rows.append({
+                    "issuer_name": name,
+                    "investment_description": "",
+                    "asset_type": asset_type,
+                    "asset_type_source": source,
+                    "par_value": "",
+                    "cost": "",
+                    "current_value": _fmt(value),
+                    "units_or_shares": qty.group(1).replace(",", ""),
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": current["heading"],
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            total = _QCV_TOTAL_RE.match(line)
+            if total and current is not None and _qcv_key(total.group(1)) == _qcv_key(current["heading"]):
+                close(_qcv_amount(total.group(2)))
+                current = None
+                continue
+            if current is not None and line.upper().startswith("TOTAL ") and not re.search(r"\d", line) \
+                    and (not current["heading"] or _qcv_key(line) == _qcv_key(current["heading"])):
+                if not current["heading"]:
+                    # "TOTAL NON-INTEREST BEARING CASH" names rows printed before any heading.
+                    current["heading"] = line[6:].strip()
+                    current["asset_type"] = next(
+                        (t for pat, t in section_types if re.search(pat, current["heading"], re.I)), "")
+                    for row in mapped_rows:
+                        if row["section_heading"] == "" and row["asset_type_source"] == "none":
+                            row["section_heading"] = current["heading"]
+                            row["asset_type"] = current["asset_type"]
+                            row["asset_type_source"] = "section" if current["asset_type"] else "none"
+                close(None)
+                current = None
+                continue
+            if current is None and not re.search(r"\d", line):
+                heading = line.strip()
+                current = {"heading": heading,
+                           "asset_type": next((t for pat, t in section_types if re.search(pat, heading, re.I)), ""),
+                           "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                           "cost_diff": None, "value_diff": None, "reconciled": None}
+                continue
+            unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if current is not None:
+        unparsed.append({"page_number": page_nums[-1], "line": f"unclosed section {current['heading']}"})
+    grand_reconciled = grand_total is not None and not unparsed and bool(sections) \
+        and all(s["reconciled"] for s in sections) \
+        and abs(sum(s["value"] for s in sections) + loans - grand_total[1]) <= 1.0
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
