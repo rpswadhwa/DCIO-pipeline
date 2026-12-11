@@ -703,6 +703,22 @@ Exhibit A $9,855,559,291 = 160 funds; its mutual funds plus the Vanguard EM
 index fund = $8,401.9M (statements' Level 1 mutual funds $8,667.7M less the
 $264.4M money market fund).
 
+A fifty-third layout, "caps_totals_pct" (2026-12-11), repeats the plan name,
+"Schedule H, Line 4(i) ..." title and a column header ending "Par, or Maturity
+Value Cost Value" on every page. ALL-CAPS amount-less lines head sections; each
+row is "[*] <name> <type label> [$] <cost> [$] <value> [<pct>%]" (negatives in
+parentheses, padding spaces inside amounts, e.g. "1 ,834,875,640" and "( 5,368)");
+"TOTAL <heading> <cost> <value>" closes a section and may also roll up the
+sections just before it ("TOTAL CASH AND CASH EQUIVALENTS"); "TOTAL INVESTMENTS
+$ <cost> $ <value>" is the grand total. The registry's row_labels (end-anchored
+patterns) type a row and are cut off its name; section_asset_types type the
+rest. Some pages flag every character non-upright, which garbles
+extract_text, so every page is read with its characters forced upright. First
+seen on Kaiser Foundation Health Plan, Inc. Retiree Health and Welfare Plan
+(ack 20261015175510NAL0009653858001, pp.18-32; printed twice, pp.37-51 repeat
+it): mutual funds $3,781,637,368 = its certified mutual funds; grand total
+$5,696,882,747.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -871,6 +887,21 @@ PLAN_PARSERS = {
                           (r"EMPLOYEE\s+BENEF|\bGROUP\s+TR\b|COLLECTIVE\s+INVT\s+TR|FIDUCIARY\s+TR\s+CO|"
                            r"/\s*TRUST\s+I$|\bTR\s+I$", "Common/Collective Trust Fund")],
                       "exhibit_default_asset_type": "Mutual Fund"},
+    # (2026-12-11) caps_totals_pct; PDF checked: 5 rows labeled MUTUAL FUNDS =
+    # $3,781,637,368, the certified mutual funds; one limited partnership $221,138.
+    "941340523-580": {"name": "Kaiser Foundation Health Plan, Inc. Retiree Health and Welfare Plan",
+                      "layout": "caps_totals_pct",
+                      "start_heading": r"^Retiree Health and Welfare Plan$",
+                      "row_labels": [
+                          (r"MUTUAL FUNDS?(?: MUTUAL FUNDS)?", "Mutual Fund"),
+                          (r"LMTD PARTNRSHIP UNTS", "Partnership Interest"),
+                          (r"STIF-TYPE INSTRUMENT", "Short-Term Investment Fund"),
+                          (r"REAL ESTATE INV TRST", "Common Stock"),
+                          (r"CORPORATE BONDS|GOVERNMENT ISSUES|MUNICIPALS|MORTGAGE FNMA|GNMA II", "Bond"),
+                          (r"BANK LOAN", "Bank Loan"),
+                          (r"(?:INTEREST RATE|CREDIT DEFAULT) SWAP|OP-[A-Z ]+", "Derivative"),
+                          (r"NON-SECY ASSET-STOCK", "Cash")],
+                      "section_asset_types": [(r"^CASH$", "Cash")]},
     "221594774-001": {"name": "U.S. Retirement Plan",
                       "layout": "label_rows_grand",
                       "start_heading": r"^U\.S\. Retirement Plan$",
@@ -1580,8 +1611,11 @@ PLAN_PARSERS = {
                       ]},
     # Ford Motor Company Trust Fund hedge fund and real estate sub-trusts: Northern
     # Trust held schedules, pp.5-23 and the whole run respectively (2026-10-16).
+    # 2026-12-11: this year's print totals "Non-Interest Bearing Cash - USD" as
+    # "Interest-Bearing Cash - USD" (PDF p.5), so the category never closed.
     "367324188-110": {"name": "Ford Motor Company Trust Fund Hedge Funds", "layout": "nt_held_regions",
-                      "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$"},
+                      "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$",
+                      "total_aliases": {"Interest-Bearing Cash - USD": "Non-Interest Bearing Cash - USD"}},
     "367324188-109": {"name": "Ford Motor Company Trust Fund Real Estate", "layout": "nt_held_regions",
                       "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$"},
     "367324188-108": {"name": "Ford Motor Company Trust Fund Private Equity", "layout": "nt_held_regions",
@@ -3764,6 +3798,21 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if len(run) > 12:
                         return []
         return []
+    if layout == "caps_totals_pct":
+        # Plan name, title and columns on every page: run to "TOTAL INVESTMENTS".
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = _ctp_text(page)
+                if not (_CTP_TITLE_RE.search(text) and _CTP_COLUMNS_RE.search(text)
+                        and re.search(start_heading, text, re.M)):
+                    if start is not None:
+                        return []
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _CTP_GRAND_RE.search(text):
+                    return run
+        return []
     if layout == "label_rows_grand":
         # Plan name, title and columns on every page: run to the bare grand total.
         with pdfplumber.open(pdf_path) as pdf:
@@ -4116,6 +4165,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "shares_a_value":
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "caps_totals_pct":
+        return _parse_caps_totals_pct(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "summary_exhibit_funds":
         return _parse_summary_exhibit_funds(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "label_rows_grand":
@@ -4158,7 +4209,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
     if layout == "nt_held_regions":
         return _parse_nt_held_regions(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("hedge_fund_rows"),
                                       PLAN_PARSERS.get(plan_id, {}).get("no_grand_total", False),
-                                      PLAN_PARSERS.get(plan_id, {}).get("missing_page_totals"))
+                                      PLAN_PARSERS.get(plan_id, {}).get("missing_page_totals"),
+                                      PLAN_PARSERS.get(plan_id, {}).get("total_aliases"))
     if layout == "titled_appendix":
         return _parse_titled_appendix(pdf_path, page_nums)
     if layout == "typed_description":
@@ -5737,7 +5789,7 @@ def _nhr_body(text: str) -> List[str]:
 
 def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
                            hedge_fund_rows: Optional[str] = None, no_grand_total: bool = False,
-                           missing_page_totals=None) -> Optional[Dict]:
+                           missing_page_totals=None, total_aliases=None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the nt_held_regions layout. The last page
     must carry the unnamed grand "Total" line.
     hedge_fund_rows: rows in an untyped category whose name matches are typed
@@ -5746,7 +5798,11 @@ def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
     totals alone check it.
     missing_page_totals: {category: [cost, value]} held on a page the filing
     leaves out ("Page 57 of 92" is followed by "Page 59 of 92"); counted in
-    the category's and the grand checks, with no rows (TCCC, 2026-10-17)."""
+    the category's and the grand checks, with no rows (TCCC, 2026-10-17).
+    total_aliases: {printed total name: another heading it also closes}, for a filing whose
+    category total misnames its heading (Ford Hedge Funds heads "Non-Interest
+    Bearing Cash - USD" and totals "Interest-Bearing Cash - USD", 2026-12-11)."""
+    aliases = {k.lower(): v.lower() for k, v in (total_aliases or {}).items()}
     missing = {k.lower(): v for k, v in (missing_page_totals or {}).items()}
     hedge_re = re.compile(hedge_fund_rows, re.I) if hedge_fund_rows else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -5797,7 +5853,8 @@ def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
                     break
                 # Case-blind: CenturyLink DC heads "Value of Interest In Common/Collective
                 # Trusts" and totals "... in ..." (2026-11-16).
-                if current and current["heading"].lower().startswith(name.lower()):
+                if current and current["heading"].lower().startswith(
+                        (name.lower(), aliases.get(name.lower(), name.lower()))):
                     current["subtotal"] = t2[1]
                     current, group, expect = None, None, "category"
                 else:
@@ -9407,6 +9464,134 @@ def _parse_summary_exhibit_funds(pdf_path: str, page_nums: List[int], options: O
     return {"pages": pages, "sections": [summary, exhibit], "unparsed": unparsed,
             "grand_total": None if placeholder is None else [summary["value"] + placeholder],
             "grand_reconciled": grand_reconciled}
+
+
+_CTP_TITLE_RE = re.compile(r"^Schedule H, Line 4\(i\)\s*[–-]\s*Schedule of Assets \(Held at End of Year\)$", re.M)
+_CTP_COLUMNS_RE = re.compile(r"Par, or Maturity Value Cost Value$", re.M)
+_CTP_GRAND_RE = re.compile(r"^TOTAL INVESTMENTS \$", re.M)
+_CTP_AMT = r"\(?-?[\d,]+\)?|-"
+_CTP_ROW_RE = re.compile(rf"^(?P<pi>\*\s*)?(?P<text>.*?)\s*\$?\s*(?P<cost>{_CTP_AMT})\s+\$?\s*(?P<value>{_CTP_AMT})"
+                         r"(?:\s+-?[\d.]+%)?$")
+_CTP_SKIP_RE = re.compile(r"^(?:\d{1,3}|\* Represents a party-in-interest\b.*)$")
+
+
+def _ctp_text(page) -> str:
+    """extract_text with every character treated as upright (caps_totals_pct pages
+    flag their characters non-upright without rotating them)."""
+    for c in page.chars:
+        c["upright"] = True
+    return page.extract_text() or ""
+
+
+def _ctp_num(x: str) -> float:
+    x = x.replace(",", "")
+    if x == "-":
+        return 0.0
+    neg = x.startswith("(") or x.startswith("-")
+    x = x.strip("()-")
+    return -float(x) if neg else float(x)
+
+
+def _parse_caps_totals_pct(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the caps_totals_pct layout (see module
+    docstring). Every page must carry the title and column header."""
+    options = options or {}
+    labels = [(re.compile(rf"\s+(?:{pat})$"), t) for pat, t in options.get("row_labels", [])]
+    sec_types = options.get("section_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in _ctp_text(pdf.pages[page_num - 1]).splitlines()]
+            head = next((j for j, l in enumerate(lines) if _CTP_COLUMNS_RE.search(l)), None)
+            if head is None or not any(_CTP_TITLE_RE.match(l) for l in lines[:head]):
+                return None
+            body = []
+            for l in lines[head + 1:]:
+                l = re.sub(r"(\d) ,(\d)", r"\1,\2", l)
+                l = re.sub(r"\(\s+", "(", l)
+                if l.startswith("TOTAL "):
+                    # "2 5,899,232": a padding space after a total's leading digit.
+                    l = re.sub(r"(?<=\s)(\d) (\d{1,2},\d{3})", r"\1\2", l)
+                if l and not _CTP_SKIP_RE.match(l):
+                    body.append(l)
+            bodies[page_num] = body
+
+    sections, pages, unparsed = [], [], []
+    current, grand = None, None
+
+    def close(total_value, name):
+        # A TOTAL may roll up the open section plus the closed ones just before it.
+        if current is None:
+            return False
+        acc = current["value"]
+        current["subtotal"] = [total_value]
+        if abs(acc - total_value) <= 1.0:
+            current["value_diff"], current["reconciled"] = acc - total_value, True
+            return True
+        for prev in reversed([s for s in sections if s is not current]):
+            acc += prev["value"]
+            if abs(acc - total_value) <= 1.0:
+                current["value_diff"], current["reconciled"] = 0.0, True
+                return True
+        current["value_diff"], current["reconciled"] = current["value"] - total_value, False
+        return False
+
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand is not None:
+                continue
+            m = _CTP_ROW_RE.match(line)
+            if not m or not m.group("text"):
+                if line == line.upper() and re.search(r"[A-Z]", line) and not re.search(r"\d", line):
+                    current = {"heading": line, "asset_type": next((t for pat, t in sec_types if re.search(pat, line)), ""),
+                               "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                               "cost_diff": None, "value_diff": None, "reconciled": None}
+                    sections.append(current)
+                else:
+                    unparsed.append({"page_number": page_num, "line": line})
+                continue
+            text, value = m.group("text").strip(), _ctp_num(m.group("value"))
+            if text == "TOTAL INVESTMENTS":
+                grand = value
+                continue
+            if text.startswith("TOTAL "):
+                close(value, text)
+                continue
+            if current is None:
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            name, label, asset_type = text, "", ""
+            for rx, t in labels:
+                lm = rx.search(text)
+                if lm:
+                    name, label, asset_type = text[:lm.start()].strip(), lm.group(0).strip(), t
+                    break
+            asset_type = asset_type or current["asset_type"]
+            current["rows"] += 1
+            current["value"] += value
+            current["cost"] += _ctp_num(m.group("cost"))
+            if not value:
+                continue
+            mapped_rows.append({
+                "issuer_name": name, "investment_description": label, "asset_type": asset_type,
+                "asset_type_source": "row" if label else ("section" if asset_type else "none"),
+                "par_value": "", "cost": _fmt(_ctp_num(m.group("cost"))), "current_value": _fmt(value),
+                "units_or_shares": "", "asset_identifier": "", "interest_rate": "", "maturity_date": "",
+                "section_heading": current["heading"], "extraction_method": "sch4i_text",
+                "page_number": page_num, "row_id": len(mapped_rows) + 1})
+        pages.append({"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+                      "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path})
+
+    total = sum(s["value"] for s in sections)
+    grand_reconciled = (grand is not None and abs(total - grand) <= 1.0 and not unparsed
+                        and all(s["reconciled"] for s in sections))
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
+            "grand_total": None if grand is None else [grand], "grand_reconciled": grand_reconciled}
 
 
 _LRG_TITLE_RE = re.compile(r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$", re.M)
