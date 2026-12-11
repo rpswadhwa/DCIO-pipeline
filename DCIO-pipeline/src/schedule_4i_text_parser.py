@@ -598,6 +598,19 @@ first). First seen on Gundersen Lutheran Employees' Retirement Plan (ack
 20261012164446NAL0003105633001, pp.18-26): registered investment companies
 $2,382,110,446.76 = its certified mutual funds; grand total $3,115,814,663.42.
 
+A forty-sixth layout, "party_total_suffix" (2026-12-11), titles only its first
+page "Supplemental Schedule of Assets (Held at End of Year), Schedule H, Line
+4(i)" and repeats only the plan name (registry page_header) on later pages.
+Rows are "[*] <party> <investment> [(1)] [$] <value>" (negative values in
+parentheses); the registry's issuers list splits the party column from the
+investment. An amount-less line outside a section is a heading; inside one it
+is the first line of a wrapped row. "<heading> total <value>" closes the
+section; "* Notes receivable from participants ..." is loans (not emitted); a
+bare "$ <value>" is the grand total. Pages after the grand total (the filer
+printed the schedule twice) are not read. First seen on Chubb US 401(k) Plan
+(ack 20260926063016NAL0008849763001, pp.17-21): mutual funds $1,655,489,466 =
+its certified mutual funds; grand total $5,424,151,420.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -678,6 +691,23 @@ PLAN_PARSERS = {
                           (r"^VALUE OF FUNDS HELD IN INSURANCE COMPANY GENERAL ACCOUNT$",
                            "Insurance General Account"),
                           (r"^VALUE OF FUNDS HELD IN OTHER GENERAL INVESTMENTS$", "Bond")]},
+    # Chubb US 401(k) Plan (2026-12-11): the generic read kept 1 of 7 mutual funds.
+    # Its mutual funds section ties to the certified $1,655,489,466; the Vanguard
+    # Treasury Money Market Fund ($124.1M) is kept out of the MF table by policy.
+    "952371728-105": {"name": "Chubb US 401(k) Plan",
+                      "layout": "party_total_suffix",
+                      "start_heading": r"^Supplemental Schedule of Assets \(Held at End of Year\), Schedule H, Line 4\(i\)$",
+                      "page_header": r"^Chubb US 401\(k\) Plan$",
+                      "issuers": ["T. Rowe Price", "Vanguard", "Goldman Sachs", "PIMCO", "Wellington",
+                                  "Fidelity Brokeragelink"],
+                      "row_asset_types": [
+                          (r"\bStable Value Common Trust Fund\b", "Stable Value Fund"),
+                          (r"\bMoney Market Fund\b", "Money Market Fund")],
+                      "section_asset_types": [
+                          (r"^Common collective trusts$", "Common/Collective Trust Fund"),
+                          (r"^Mutual funds$", "Mutual Fund"),
+                          (r"^Separately managed accounts$", "Separate Account"),
+                          (r"^Self-Directed Brokerage Account$", "Self-Directed Brokerage Account")]},
     "410793183-008": {"name": "Medtronic Retirement Plan Master Trust",
                       "layout": "type_label_totals",
                       "start_heading": r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$",
@@ -3382,6 +3412,23 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if len(run) >= 60:
                     return []
         return []
+    if layout == "party_total_suffix":
+        # Title on the first page only: run from start_heading's page to the bare
+        # "$ <value>" grand total (a second printed copy is not read).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None:
+                    if re.search(start_heading, text, re.M) and _PTS_COLUMNS_RE.search(text):
+                        start = page_num
+                    else:
+                        continue
+                run.append(page_num)
+                if _PTS_GRAND_RE.search(text):
+                    return run
+                if len(run) >= 40:
+                    return []
+        return []
     if layout == "qty_caret_value":
         # Title and dashed rule on every page: run from start_heading's page to TOTAL ASSETS.
         with pdfplumber.open(pdf_path) as pdf:
@@ -3698,6 +3745,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_issuer_dollar_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_label_totals":
         return _parse_type_label_totals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "party_total_suffix":
+        return _parse_party_total_suffix(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "qty_caret_value":
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
@@ -8805,6 +8854,128 @@ def _parse_ticker_cost_value(pdf_path: str, page_nums: List[int], options: Optio
         section["reconciled"] = abs(section["cost_diff"]) <= 1.0 and abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_PTS_COLUMNS_RE = re.compile(r"^\(a\) Lessor or Similar Party Collateral, Par or Maturity Value Cost Value$", re.M)
+_PTS_GRAND_RE = re.compile(r"^\$\s*([\d,]+)$", re.M)
+_PTS_ROW_RE = re.compile(r"^(.*?)\s*(?:\(1\)\s*)?\$?\s*(\(?\d{1,3}(?:,\d{3})*\)?)$")
+_PTS_TOTAL_RE = re.compile(r"^(.+?)\s+total\s+\$?\s*(\(?[\d,]+\)?)$", re.I)
+_PTS_NOTES_RE = re.compile(r"^\*?\s*Notes receivable from participants\b.*?\s(\d{1,3}(?:,\d{3})*)$", re.I)
+_PTS_FOOTER_RE = re.compile(r"^\d{1,3}$")
+
+
+def _pts_amount(text: str) -> float:
+    neg = text.startswith("(") and text.endswith(")")
+    value = float(text.strip("()").replace(",", ""))
+    return -value if neg else value
+
+
+def _parse_party_total_suffix(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the party_total_suffix layout (see module
+    docstring). The first page must carry the column header; later pages start
+    after the registry's page_header line."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    section_types = options.get("section_asset_types", [])
+    issuers = sorted(options.get("issuers", []), key=len, reverse=True)
+    page_header = options.get("page_header")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for i, page_num in enumerate(page_nums):
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            if i == 0:
+                start = next((j + 1 for j, l in enumerate(lines) if _PTS_COLUMNS_RE.match(l)), None)
+            else:
+                start = next((j + 1 for j, l in enumerate(lines[:3])
+                              if page_header and re.match(page_header, l)), None)
+            if start is None:
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l]
+
+    sections, pages, unparsed = [], [], []
+    current, prefix, loans, grand_total = None, "", 0.0, None
+
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None or _PTS_FOOTER_RE.match(line):
+                continue
+            total = _PTS_TOTAL_RE.match(line)
+            if total and current is not None and total.group(1).strip().lower() == current["heading"].lower():
+                value = _pts_amount(total.group(2))
+                current["subtotal"] = [None, value]
+                current["value_diff"] = current["value"] - value
+                current["reconciled"] = abs(current["value_diff"]) <= 1.0 and not prefix
+                sections.append(current)
+                current, prefix = None, ""
+                continue
+            if current is None:
+                notes = _PTS_NOTES_RE.match(line)
+                if notes:
+                    loans += _pts_amount(notes.group(1))
+                    continue
+                grand = _PTS_GRAND_RE.match(line)
+                if grand:
+                    grand_total = [None, _pts_amount(grand.group(1))]
+                    continue
+                if not re.search(r"\d", line):
+                    current = {"heading": line,
+                               "asset_type": next((t for pat, t in section_types if re.search(pat, line, re.I)), ""),
+                               "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                               "cost_diff": None, "value_diff": None, "reconciled": None}
+                    continue
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            row = _PTS_ROW_RE.match(line)
+            if not row or not row.group(1):
+                if not re.search(r"\d", line):
+                    prefix = f"{prefix} {line}".strip()     # first line of a wrapped row
+                    continue
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            text = f"{prefix} {row.group(1)}".strip().lstrip("*").strip()
+            text = re.sub(r"\s*\(1\)$", "", text)
+            prefix = ""
+            party = next((n for n in issuers if text.startswith(n + " ")), "")
+            investment = text[len(party):].strip() if party else ""
+            value = _pts_amount(row.group(2))
+            asset_type = next((t for pat, t in row_types if re.search(pat, text, re.I)), "")
+            source = "row" if asset_type else ("section" if current["asset_type"] else "none")
+            asset_type = asset_type or current["asset_type"]
+            current["rows"] += 1
+            current["value"] += value
+            mapped_rows.append({
+                "issuer_name": party or text,
+                "investment_description": investment,
+                "asset_type": asset_type,
+                "asset_type_source": source,
+                "par_value": "",
+                "cost": "",
+                "current_value": _fmt(value),
+                "units_or_shares": "",
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": current["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if current is not None:
+        unparsed.append({"page_number": page_nums[-1], "line": f"unclosed section {current['heading']}"})
+    grand_reconciled = grand_total is not None and not unparsed and bool(sections) \
+        and all(s["reconciled"] for s in sections) \
+        and abs(sum(s["value"] for s in sections) + loans - grand_total[1]) <= 1.0
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
