@@ -1805,6 +1805,15 @@ PLAN_PARSERS = {
     # pp.97-; the acquired-and-disposed schedule (FD492) follows (2026-10-17).
     "901071182-010": {"name": "Xcel Energy Inc. Master Pension Trust", "layout": "jpm_held",
                       "start_heading": r"^NONINTEREST-BEARING\s+CASH$"},
+    # Entergy Corporation Retirement Plans Master Trust 2025: FD491 pp.1-123,
+    # every page drawn rotated (read through _upright_text). REGISTERED
+    # INVESTMENT COMPANIES $1,546,320,458 = cert MF; in it the Fidelity
+    # Government Portfolio is a money market fund and MetLife SA 377 is a
+    # separate account (2026-12-11).
+    "113567859-001": {"name": "Entergy Corporation Retirement Plans Master Trust",
+                      "layout": "jpm_held", "start_heading": r"^NONINTEREST-BEARING\s+CASH$", "upright_text": True,
+                      "row_asset_types": [(r"^FIDELITY\s+GOVERNMENT\s+PORTFOLIO\b", "Money Market Fund"),
+                                          (r"^METLIFE\s+SEPARATE\s+ACCT\b", "Separate Account")]},
     # Master Trust for Employee Benefit Plans of Advance Publications: FD491
     # pp.1-33 (FD492 4i-2 and FD495 4j follow); PARTNERSHIP/JV $235,538,505
     # as printed, the cert JV is $446M (2026-10-17).
@@ -4317,7 +4326,9 @@ def _parse_jpm_held(pdf_path: str, page_nums: List[int], options: Optional[Dict]
         for page_num in page_nums:
             if not 1 <= page_num <= len(pdf.pages):
                 return None
-            text = pdf.pages[page_num - 1].extract_text() or ""
+            page = pdf.pages[page_num - 1]
+            # upright_text: a plan whose pages are drawn rotated (Entergy 2026-12-11).
+            text = _upright_text(page) if options.get("upright_text") else (page.extract_text() or "")
             if not _JPM_HEADER_RE.search(text):
                 return None
             bodies[page_num] = _jpm_body(text)
