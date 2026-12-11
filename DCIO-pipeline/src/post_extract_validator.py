@@ -208,6 +208,14 @@ MF_ASSET_TYPES = frozenset({"mutual fund", "index fund", "etf", "target date fun
 # but _route_mf_from_staging is a raw-SQL router that never calls junk_detect -- this filters
 # the same known-junk names directly in the routing query so they can't be reintroduced here.
 MF_ROUTING_EXCLUDE_NAMES = frozenset({"see attached"})
+# Money market funds never go to plan_mf_history_v3 (policy since 54adb98a), but that rule keys
+# on asset_type "money market fund". These plans print an MMF that staging types "mutual fund";
+# the MF router skips rows whose lowercased name matches. Add a plan only after checking its PDF.
+# (2026-12-11) Washington University Retirement Savings Plan: "Vanguard Treasury MoneyMkt Inv"
+# ($104,251,217); the plan's fair-value note counts it under "Money Market Funds". User: remove it.
+MF_MMF_NAME_PLANS: Dict[str, str] = {
+    "430653611-001": r"^vanguard treasury moneymkt inv( |$)",
+}
 BAD_REFERENCE_COMPARISON_OVERRIDES = frozenset({
     ("20251010135251NAL0018754754001", "202777218-002"),
 })
@@ -1230,6 +1238,17 @@ def _mf_sponsor_case_sql(column: str, return_token: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _mf_mmf_plan_sql(glue_db: str) -> str:
+    """SQL predicate on staging alias s: the row is a plan-registered money market fund
+    (MF_MMF_NAME_PLANS) the MF router must skip."""
+    if not MF_MMF_NAME_PLANS:
+        return "false"
+    parts = [f"(s.ack_id IN (SELECT ack_id FROM {glue_db}.plan_asset_allocation WHERE plan_id = '{p}')"
+             f" AND regexp_like(lower(trim(s.raw_entity_name)), '{rx}'))"
+             for p, rx in sorted(MF_MMF_NAME_PLANS.items())]
+    return "(" + " OR ".join(parts) + ")"
+
+
 def _route_mf_from_staging(glue_db: str, staging_table: str, target_table: str, ack_ids: list) -> None:
     """Populate the MF table from staging: only rows whose file-derived asset_type is an MF type.
     Deletes the run's acks from target first (idempotent), then inserts the MF subset, now
@@ -1247,6 +1266,7 @@ def _route_mf_from_staging(glue_db: str, staging_table: str, target_table: str, 
     mf = ", ".join("'" + t + "'" for t in sorted(MF_ASSET_TYPES))
     excl = ", ".join("'" + t + "'" for t in sorted(MF_ROUTING_EXCLUDE_NAMES))
 
+    mmf = _mf_mmf_plan_sql(glue_db)
     sponsor_input = "coalesce(raw_sponsor_name, raw_entity_name)"
     mgr_case = _mf_sponsor_case_sql(sponsor_input, return_token=False)
     token_case = _mf_sponsor_case_sql(sponsor_input, return_token=True)
@@ -1263,9 +1283,10 @@ def _route_mf_from_staging(glue_db: str, staging_table: str, target_table: str, 
             SELECT *,
                 {mgr_case} AS _norm_mgr,
                 {token_case} AS _norm_token
-            FROM {gd}.{st}
+            FROM {gd}.{st} s
             WHERE ack_id IN ({ids}) AND lower(trim(asset_type)) IN ({mf})
               AND lower(trim(raw_entity_name)) NOT IN ({excl})
+              AND NOT {mmf}
         )
         SELECT
             ack_id, raw_entity_name, raw_sponsor_name, plan_investment_amt,
@@ -1281,7 +1302,7 @@ def _route_mf_from_staging(glue_db: str, staging_table: str, target_table: str, 
             CASE WHEN _norm_mgr IS NULL THEN true ELSE false END AS needs_sponsor_cleaning_flag
         FROM staged
     """.format(gd=glue_db, tt=target_table, st=staging_table, ids=ids, mf=mf, excl=excl,
-               mgr_case=mgr_case, token_case=token_case)
+               mgr_case=mgr_case, token_case=token_case, mmf=mmf)
 
     stmts = [
         f"DELETE FROM {glue_db}.{target_table} WHERE ack_id IN ({ids})",
