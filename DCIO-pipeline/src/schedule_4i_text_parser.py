@@ -656,6 +656,21 @@ No grand total is printed. First seen on the ManTech International 401(k)
 Plan (ack 20261015180758NAL0009970960001, p.19): registered investment
 companies $1,199,431,380.
 
+A fiftieth layout, "shares_a_value" (2026-12-11), repeats the title
+"SCHEDULE OF ASSETS (HELD AT END OF YEAR)" and a column header ending "Par or
+Maturity Value) Cost Value" on every page. Category headings come from the
+registry's category_headings (with or without ":" or "(continued):"). Rows
+end "<shares> shares (a) [$] <value>" ("(a)" = participant-directed, no
+cost); a name that wraps prints its first part on the line above, which is
+held and joined. A row without shares ("... (a) $ <value>") takes the held
+line as its name. The loans heading's amount is kept for the grand total but
+not emitted. A bare "$ <value>" closes the open category; after the loans it
+is the grand total, and a second printed copy of the schedule is not read.
+First seen on Henry Ford Health System Heritage 403(b) Plan (ack
+20261013151955NAL0002066723001, pp.15-20, printed again pp.21-26):
+registered investment companies $1,559,868,758 (= certified MF, including
+$52.2M of money market funds); grand total $1,586,603,655.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -812,6 +827,15 @@ PLAN_PARSERS = {
                       "row_asset_types": [
                           (r"^Fidelity Government Money Market$", "Money Market Fund"),
                           (r"^Fidelity Brokerage Link$", "Self-Directed Brokerage Account")]},
+    "381357020-014": {"name": "Henry Ford Health System Heritage 403(b) Plan",
+                      "layout": "shares_a_value",
+                      "start_heading": r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)( \(CONTINUED\))?$",
+                      "category_headings": [
+                          (r"Registered Investment Companies", "Mutual Fund"),
+                          (r"Self-Directed Brokerage Accounts", "Self-Directed Brokerage Account"),
+                          (r"Notes Receivable from Participants", "Participant Loans")],
+                      "loans_heading": r"Notes Receivable from Participants",
+                      "row_asset_types": [(r"\bMoney Market\b", "Money Market Fund")]},
     "462283648-333": {"name": "Justworks Employment Group 401(k)",
                       "layout": "ticker_cost_value",
                       "start_heading": r"^SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)$",
@@ -3585,6 +3609,21 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _QCV_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "shares_a_value":
+        # Title and columns on every page: run from start_heading's page to the
+        # party-in-interest footnote (the schedule may be printed twice).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_SAV_COLUMNS_RE.search(text) and re.search(start_heading, text, re.M)):
+                    if start is not None:
+                        return run
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _SAV_END_RE.search(text):
+                    return run
+        return []
     if layout == "type_phrase_xx":
         # Title and columns on one page; the schedule ends on "* Denotes".
         with pdfplumber.open(pdf_path) as pdf:
@@ -3905,6 +3944,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_party_total_suffix(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "qty_caret_value":
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "shares_a_value":
+        return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_phrase_xx":
         return _parse_type_phrase_xx(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
@@ -9017,6 +9058,140 @@ def _parse_ticker_cost_value(pdf_path: str, page_nums: List[int], options: Optio
         section["reconciled"] = abs(section["cost_diff"]) <= 1.0 and abs(section["value_diff"]) <= 1.0
         grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_SAV_COLUMNS_RE = re.compile(r"Par or Maturity Value\) Cost Value$", re.M)
+_SAV_END_RE = re.compile(r"Represents party-in-interest", re.M)
+_SAV_ROW_RE = re.compile(r"^(?P<name>.*?)\s*(?P<shares>[\d,]+) shares \(a\)\s+\$?\s*(?P<value>[\d,]+)$")
+_SAV_NOSHARES_RE = re.compile(r"^(?P<desc>.*?)\s*\(a\)\s+\$?\s*(?P<value>[\d,]+)$")
+_SAV_LOANS_AMT_RE = re.compile(r"\$\s*-0-\s+([\d,]+)$")
+_SAV_TOTAL_RE = re.compile(r"^\$\s*([\d,]+)$")
+_SAV_FOOTER_RE = re.compile(r"^-\d+-$")
+
+
+def _parse_shares_a_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the shares_a_value layout (see module
+    docstring). Lines after the grand total (footnotes, a second printed copy)
+    are not read."""
+    options = options or {}
+    row_types = options.get("row_asset_types", [])
+    headings = options.get("category_headings", [])
+    loans_heading = options.get("loans_heading", r"^$")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _SAV_COLUMNS_RE.search(l)), None)
+            if start is None:
+                return None
+            bodies[page_num] = [l for l in lines[start:] if l and not _SAV_FOOTER_RE.match(l)]
+
+    def heading_of(line):
+        bare = re.sub(r"\s*(\(continued\))?:?$", "", line, flags=re.I)
+        return next(((h, t) for h, t in headings if re.fullmatch(h, bare, re.I)), None)
+
+    sections, section = [], None
+    pages, unparsed, held = [], [], []
+    loans, in_loans, grand_total = 0.0, False, None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            if re.fullmatch(r"\(continued\):?", line, re.I):
+                continue
+            head = heading_of(line)
+            if head:
+                if head[0] == loans_heading:
+                    in_loans = True
+                    if section is not None and section["rows"]:
+                        sections.append(section)
+                    section = None
+                elif section is None or section["heading"] != head[0]:
+                    if section is not None and section["rows"]:
+                        sections.append(section)
+                    section = {"heading": head[0], "asset_type": head[1], "partial": False, "rows": 0,
+                               "cost": 0.0, "value": 0.0, "subtotal": None, "cost_diff": None,
+                               "value_diff": None, "reconciled": None}
+                held = []
+                continue
+            total = _SAV_TOTAL_RE.match(line)
+            if total:
+                amount = float(total.group(1).replace(",", ""))
+                if in_loans:
+                    grand_total = [amount]
+                elif section is not None and section["rows"]:
+                    section["subtotal"] = [amount]
+                    section["value_diff"] = section["value"] - amount
+                    section["reconciled"] = abs(section["value_diff"]) <= 1.0
+                    sections.append(section)
+                    section = None
+                else:
+                    unparsed.append({"page_number": page_num, "line": line})
+                held = []
+                continue
+            if in_loans:
+                amt = _SAV_LOANS_AMT_RE.search(line)
+                if amt:
+                    loans = float(amt.group(1).replace(",", ""))
+                continue
+            row = _SAV_ROW_RE.match(line)
+            shares = ""
+            if row:
+                name = " ".join(held + [row.group("name")]).strip()
+                shares, desc = row.group("shares"), ""
+            else:
+                row = _SAV_NOSHARES_RE.match(line)
+                if row and held:
+                    name, desc = " ".join(held), row.group("desc")
+            if not row or section is None:
+                if re.search(r"\d", line[-1:]) or section is None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                else:
+                    held.append(line)
+                continue
+            held = []
+            name = re.sub(r"^\*\s*", "", name)
+            value = float(row.group("value").replace(",", ""))
+            asset_type = next((t for pat, t in row_types if re.search(pat, name)), "") or section["asset_type"]
+            section["rows"] += 1
+            section["value"] += value
+            mapped_rows.append({
+                "issuer_name": name,
+                "investment_description": desc,
+                "asset_type": asset_type,
+                "asset_type_source": "row" if asset_type != section["asset_type"] else "section",
+                "par_value": "",
+                "cost": "",
+                "current_value": _fmt(value),
+                "units_or_shares": shares.replace(",", ""),
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": section["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if section is not None and section["rows"]:
+        sections.append(section)
+    if held:
+        unparsed.extend({"page_number": page_nums[-1], "line": h} for h in held)
+    grand_reconciled = None
+    if grand_total is not None:
+        emitted = sum(s["value"] for s in sections)
+        grand_reconciled = not unparsed and abs(emitted + loans - grand_total[0]) <= 1.0 \
+            and all(s["reconciled"] is not False for s in sections)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
