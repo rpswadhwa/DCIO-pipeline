@@ -17,3 +17,17 @@ def test_whole_amounts_untouched():
     for line in ("Acadian Fund 319,232,421 506,395,739", "725,000 AECOM 6% 8/01/33 730,134 743,024",
                  "Total 6,384,926,232 7,692,224,126"):
         assert join(line) == line
+
+
+def test_boilermaker_attached_mmf_typed():
+    """(2026-12-11) the detail's untyped Goldman government MMF lines are typed Money Market Fund
+    (a name rule had made them MF); its GS mortgage bonds are not."""
+    import re
+    from src.schedule_4i_text_parser import PLAN_PARSERS
+    types = PLAN_PARSERS["486168020-001"]["attached_row_asset_types"]
+
+    def typ(text):
+        return next((t for p, t in types if re.search(p, text, re.I)), "")
+    assert typ("GS FINANCIAL SQUARE GOVERNMENT #465") == "Money Market Fund"
+    assert typ("GS FINANCIAL SQUARE GOVERNMENT 465") == "Money Market Fund"
+    assert typ("GS MTG SECS TR 2017- 3.469% 11/10/50") == ""

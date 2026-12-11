@@ -1534,7 +1534,12 @@ PLAN_PARSERS = {
                           (r"^Lazard\s+Lazard\s+International", "103-12 Investment Entity"),
                           (r"^Lazard\s+Global\s+Listed", "Mutual Fund"),
                           (r"^(?:PNC|BlackRock|JP\s+Morgan|BNY\s+Mellon|Loomis\s+Sayles|Kayne\s+Anderson)\b",
-                           "Common/Collective Trust Fund")]},
+                           "Common/Collective Trust Fund")],
+                      # 2025 detail prints the Goldman government money market fund
+                      # untyped ($197.7M on 3 lines); a later name rule made it MF and
+                      # tripped the regression hold (MF $314.8M vs cert $117.0M) (2026-12-11).
+                      "attached_row_asset_types": [
+                          (r"^GS\s+FINANCIAL\s+SQUARE\s+GOVERNMENT\b", "Money Market Fund")]},
     # Bank of America Pension Plan: cpa_total_lines typesetting with a "Lessor, or
     # Similar Party" column header; its LIMITED PARTNERSHIPS total ($1,258,355,264)
     # is the certified JV figure (2026-10-16).
@@ -9950,9 +9955,11 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
     following pages ("<shares> <description> <cost> <value>"), which end on a
     bare "<cost> <value>" line. The summary has no category column, so options'
     row_asset_types (regex on the line -> type) types its funds, ahead of
-    detect_asset_type."""
+    detect_asset_type. attached_row_asset_types does the same for the attached
+    detail's lines (2026-12-11)."""
     options = options or {}
     row_types = options.get("row_asset_types", [])
+    attached_types = options.get("attached_row_asset_types", [])
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -10017,7 +10024,8 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
             section["value"] += value or 0.0
             if not value:
                 continue
-            asset_type = next((label for p, label in row_types if re.search(p, text, re.I)), "") if k == 0 else ""
+            asset_type = next((label for p, label in (row_types if k == 0 else attached_types)
+                               if re.search(p, text, re.I)), "")
             source = "row"
             if not asset_type:
                 asset_type = detect_asset_type(text)
