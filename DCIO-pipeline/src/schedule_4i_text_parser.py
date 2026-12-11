@@ -1219,6 +1219,23 @@ PLAN_PARSERS = {
                           (r"commingled\s+funds", "Common/Collective Trust Fund"),
                           (r"^private\s+equity$", "Partnership Interest"),
                           (r"^real\s+estate$", "Real Estate")]},
+    # NextEra Energy, Inc. Employee Pension Plan: pp.106-144 of the 2025 filing,
+    # BNY rows "[*] <name> <units> Shares <cost> <value>" under "<Category>:"
+    # headings; limited partnerships $1,885,673,514 = cert JV (2026-12-11).
+    "592449419-001": {"name": "NextEra Energy, Inc. Employee Pension Plan", "layout": "colon_heading_totals",
+                      "start_heading": r"^EIN:\s+59-2449419,\s+Plan\s+#001$",
+                      "units_word": "Shares",
+                      "skip_lines": r"^See\s+Independent\s+Auditor.s\s+Report$|^Certificate\s+of\s+Deposits:$"
+                                    r"|^Corporate\s+Bonds$|^Time\s+Deposits:$|^Other\s+Funds:$|^Commercial\s+Paper:$",
+                      "join_split_digits": True, "row_rounding": True,
+                      "section_types": [
+                          (r"^interest\s+bearing\s+cash$", "Cash"),
+                          (r"^us\s+government\s+securities", "Bond"),
+                          (r"^corporate\s+debt\s+instruments", "Bond"),
+                          (r"^corporate\s+stocks\s+-\s+preferred", "Preferred Stock"),
+                          (r"^corporate\s+stocks\s+-\s+common", "Common Stock"),
+                          (r"^common\s+collective\s+trust\s+funds$", "Common/Collective Trust Fund"),
+                          (r"^limited\s+partnerships/joint\s+venture\s+interests$", "Partnership Interest")]},
     # Kaleida Health Pension Growth Plan: pp.63-65 (KeyBank-certified). The
     # certified JV ($571M) is the hedge fund, private equity, global equity and
     # fixed income funds together (2026-10-17).
@@ -2718,10 +2735,16 @@ _BHT_PAGE_RE = re.compile(r"^\d+$")
 _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+\(c\)\s+Units\s+"
                              r"\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$"
                              # US Steel's Northern Trust print (2026-10-17).
-                             r"|^\(a\)\s+\(b\)\s+Identity\s+of\s+Issue,.*\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$", re.M)
+                             r"|^\(a\)\s+\(b\)\s+Identity\s+of\s+Issue,.*\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$"
+                             # NextEra Energy Employee Pension Plan (2026-12-11).
+                             r"|^Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+Share/\s+Units\s+"
+                             r"Cost\s+Current\s+value$", re.M)
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
-_CHT_GRAND_LABEL_RE = re.compile(r"^Grand\s+Total$", re.I)
-_CHT_GRAND_RE = re.compile(r"(?m)^(?:Grand\s+Total\s+)?\$\s*[\d,]+\s+\$\s*[\d,]+$")
+_CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
+# NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11).
+_CHT_GRAND_LABEL_RE = re.compile(r"^Grand\s+Total$|^Total\s+Investments\s+\(Held\s+at\s+End\s+of\s+Year\)$", re.I)
+_CHT_GRAND_RE = re.compile(r"(?m)^(?:Grand\s+Total\s+|Total\s+Investments\s+\(Held\s+at\s+End\s+of\s+Year\)\s+)?"
+                           r"\$\s*[\d,]+\s+\$\s*[\d,]+$")
 _CHT_WRAPPED_RE = re.compile(r"\b(?:CUSIP|SEDOL):$")
 # A row's trailing "CUSIP: <id>" / "SEDOL: ^ <id>" (2026-10-20): moved to asset_identifier,
 # since the staging writer drops every name containing CUSIP/SEDOL as a continuation-line
@@ -3986,7 +4009,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []))
     if layout == "colon_heading_totals":
         return _parse_colon_heading_totals(pdf_path, page_nums,
-                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []))
+                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []),
+                                           PLAN_PARSERS.get(plan_id, {}))
     if layout == "bold_heading_totals":
         return _parse_bold_heading_totals(pdf_path, page_nums,
                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []))
@@ -8353,10 +8377,24 @@ def _parse_cusip_column_totals(pdf_path: str, page_nums: List[int], section_type
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
-def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_types=()) -> Optional[Dict]:
+def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_types=(),
+                                options: Optional[Dict] = None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the colon_heading_totals layout. Every page
     must carry the column header.
-    section_types: [(pattern, asset_type)] searched in each category's name."""
+    section_types: [(pattern, asset_type)] searched in each category's name.
+    options (plan registry, 2026-12-11, NextEra):
+      units_word: a word printed after the units ("15,470,000 Shares 439,146
+        442,849"), dropped when it follows a number.
+      skip_lines: regex of lines that are neither rows nor totals (NextEra's
+        untotalled collateral sub-headings and its auditor-report footer).
+      join_split_digits: rejoin an amount split before a comma ("$ 4 ,174,818").
+      row_rounding: rows print rounded to the dollar under unrounded totals,
+        so a section may drift by half a dollar per row."""
+    options = options or {}
+    join_split = options.get("join_split_digits", False)
+    row_rounding = options.get("row_rounding", False)
+    units_word = options.get("units_word")
+    skip_re = re.compile(options["skip_lines"], re.I) if options.get("skip_lines") else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -8370,18 +8408,23 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             start = next((i + 1 for i, l in enumerate(lines) if _CHT_COLUMNS_RE.match(l)), None)
             if start is None:
                 return None
-            bodies[page_num] = [l for l in lines[start:] if l and not _CHT_FOOTER_RE.match(l)]
+            bodies[page_num] = [l for l in lines[start:] if l and not _CHT_FOOTER_RE.match(l)
+                                and not (skip_re and skip_re.match(l))]
 
     sections, unparsed, pages = [], [], []
     current = None
     grand_total = None
     wrapped = []   # description lines of a row whose amounts follow
 
+    def tolerance(rows):
+        return 1.0 + (0.5 * rows if row_rounding else 0.0)
+
     def close(cost, value):
         current["subtotal"] = [cost, value]
         current["cost_diff"] = current["cost"] - cost
         current["value_diff"] = current["value"] - value
-        current["reconciled"] = abs(current["cost_diff"]) <= 1.0 and abs(current["value_diff"]) <= 1.0
+        tol = tolerance(current["rows"])
+        current["reconciled"] = abs(current["cost_diff"]) <= tol and abs(current["value_diff"]) <= tol
 
     def is_open():
         return current is not None and current["subtotal"] is None
@@ -8391,7 +8434,13 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
         for line in bodies[page_num]:
             if grand_total is not None:
                 break
-            clean = " ".join(tok for tok in line.split() if tok != "$")
+            if join_split:
+                line = re.sub(r"(\d) (,\d{3})", r"\1\2", line)
+            toks = [tok for tok in line.split() if tok != "$"]
+            if units_word:
+                toks = [tok for i, tok in enumerate(toks)
+                        if not (tok == units_word and i and _NUM_RE.match(toks[i - 1]))]
+            clean = " ".join(toks)
             t2 = _trailing_nums(clean, 2)
             if t2 is not None and "." in clean.split()[-1]:
                 t2 = None   # amounts are whole dollars: "... TRANCHE # TR 10 3.7" is a wrapped description
@@ -8418,7 +8467,10 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                     unparsed.append({"page_number": page_num, "line": line})
                 continue
             # A total prints two amounts; "TOTAL CAPITAL INTL SA ..." is a row with three.
-            if _CHT_TOTAL_RE.match(t2[0]) and is_open() and not wrapped and _trailing_nums(clean, 3) is None:
+            # NextEra's "Total ... Securities on loan at December 31, 2025 $ <cost> $ <value>"
+            # ends its label in a year, which is not a third amount (2026-12-11).
+            if _CHT_TOTAL_RE.match(t2[0]) and is_open() and not wrapped and (
+                    _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])):
                 close(*t2[1])
                 continue
             if (t2[0] == "" or _CHT_GRAND_LABEL_RE.match(t2[0])) and not is_open() and not wrapped:
@@ -8465,9 +8517,10 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
         unparsed.extend({"page_number": page_nums[-1], "line": w} for w in wrapped)
     if is_open():
         unparsed.append({"page_number": page_nums[-1], "line": f"unclosed section {current['heading']}"})
+    grand_tol = tolerance(sum(s["rows"] for s in sections))
     grand_reconciled = grand_total is not None and not unparsed and all(s["reconciled"] for s in sections) \
-        and abs(sum(s["value"] for s in sections) - grand_total[1]) <= 1.0 \
-        and abs(sum(s["cost"] for s in sections) - grand_total[0]) <= 1.0
+        and abs(sum(s["value"] for s in sections) - grand_total[1]) <= grand_tol \
+        and abs(sum(s["cost"] for s in sections) - grand_total[0]) <= grand_tol
     return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
