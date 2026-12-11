@@ -671,6 +671,19 @@ First seen on Henry Ford Health System Heritage 403(b) Plan (ack
 registered investment companies $1,559,868,758 (= certified MF, including
 $52.2M of money market funds); grand total $1,586,603,655.
 
+A fifty-first layout, "label_rows_grand" (2026-12-11), repeats the plan name,
+the title "Schedule H, line 4i - Schedule of Assets (Held at End of Year)" and a
+column header ending "Identity of issue, borrower, lessor, or similar party
+shares (d) Cost value" on every page. There are no sections or subtotals: each
+row is "[*] <name> <type label>[,] [<rate>%, <mm/dd/yyyy>,] [<shares>] [$] <cost>
+[$] <value>", the label from the registry's row_labels, which also type the row
+(row_asset_types, matched on the name, win). The Northern Trust certification
+footer and page numbers are skipped; a bare "$ <cost> $ <value>" is the grand
+total, which the rows must add up to (total_tolerance). First seen on U.S.
+Retirement Plan (ack 20261008082029NAL0026134817001, pp.37-48): commingled,
+hedge and private-equity funds less one 103-12 entity = its certified JV
+$3,331,216,456; grand total $5,253,782,820.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -809,6 +822,26 @@ PLAN_PARSERS = {
                                   "Dodge and Cox", "Artisan Partners", "Dimensional Fund Advisors", "GMO",
                                   "Grandeur Peak", "Shenkman Capital", "Tygh Capital Management Company",
                                   "Charles Schwab Bank – various", "Wrapper"]},
+    "221594774-001": {"name": "U.S. Retirement Plan",
+                      "layout": "label_rows_grand",
+                      "start_heading": r"^U\.S\. Retirement Plan$",
+                      # Commingled funds are certified as JV (bar the 103-12 entity below);
+                      # PRISA is the certified pooled separate account (2026-12-11, PDF pp.37-48).
+                      "row_labels": [
+                          (r"Commingled fund", "Partnership Interest"),
+                          (r"Hedge fund", "Hedge Fund"),
+                          (r"Private equity", "Partnership Interest"),
+                          (r"Real estate", "Real Estate"),
+                          (r"Common collective trusts", "Common/Collective Trust Fund"),
+                          (r"Common stock", "Common Stock"),
+                          (r"Corporate debt instruments", "Bond"),
+                          (r"US Government Securities", "Bond"),
+                          (r"Exchange Traded Funds", "ETF"),
+                          (r"Interest Bearing Cash", "Cash")],
+                      "row_asset_types": [
+                          (r"^INTERNATIONAL VALUE INSTITUTIONAL SERIES$", "103-12 Investment Entity"),
+                          (r"^ACADIAN INTERNATIONAL SMALL CAP FUND$", "103-12 Investment Entity"),
+                          (r"^PRISA$", "Separate Account")]},
     "410793183-008": {"name": "Medtronic Retirement Plan Master Trust",
                       "layout": "type_label_totals",
                       "start_heading": r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$",
@@ -3650,6 +3683,21 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _QCV_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "label_rows_grand":
+        # Plan name, title and columns on every page: run to the bare grand total.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_LRG_TITLE_RE.search(text) and _LRG_COLUMNS_RE.search(text)
+                        and re.search(start_heading, text, re.M)):
+                    if start is not None:
+                        return run
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _LRG_GRAND_RE.search(text):
+                    return run
+        return []
     if layout == "shares_a_value":
         # Title and columns on every page: run from start_heading's page to the
         # party-in-interest footnote (the schedule may be printed twice).
@@ -3987,6 +4035,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "shares_a_value":
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "label_rows_grand":
+        return _parse_label_rows_grand(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_phrase_xx":
         return _parse_type_phrase_xx(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "ticker_cost_value":
@@ -9143,6 +9193,99 @@ _SAV_NOSHARES_RE = re.compile(r"^(?P<desc>.*?)\s*\(a\)\s+\$?\s*(?P<value>[\d,]+)
 _SAV_LOANS_AMT_RE = re.compile(r"\$\s*-0-\s+([\d,]+)$")
 _SAV_TOTAL_RE = re.compile(r"^\$\s*([\d,]+)$")
 _SAV_FOOTER_RE = re.compile(r"^-\d+-$")
+
+
+_LRG_TITLE_RE = re.compile(r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$", re.M)
+_LRG_COLUMNS_RE = re.compile(
+    r"^\(a\) \(b\) Identity of issue, borrower, lessor, or similar party shares \(d\) Cost value$", re.M)
+_LRG_GRAND_RE = re.compile(r"^\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M)
+_LRG_SKIP_RE = re.compile(r"^(?:\* Party-in-interest|The information on this schedule has been certified\b.*|\d{1,3})$")
+
+
+def _parse_label_rows_grand(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the label_rows_grand layout (see module
+    docstring). Every page must carry the title and column header."""
+    options = options or {}
+    labels = options.get("row_labels", [])
+    row_types = options.get("row_asset_types", [])
+    tolerance = options.get("total_tolerance", 1)
+    if not labels:
+        return None
+    row_re = re.compile(r"^(\*\s*)?(.+?)\s+(" + "|".join(f"(?:{pat})" for pat, _ in labels) + r"),?"
+                        r"(?:\s+([\d.]+)%,\s+(\d\d/\d\d/\d{4}),)?(?:\s+([\d,.]+))?"
+                        r"\s+\$?\s*([\d,]+|-)\s+\$?\s*([\d,]+|-)$")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            head = next((j for j, l in enumerate(lines) if _LRG_COLUMNS_RE.match(l)), None)
+            if head is None or not any(_LRG_TITLE_RE.match(l) for l in lines[:head]):
+                return None
+            bodies[page_num] = [l for l in lines[head + 1:] if l]
+
+    def num(x):
+        return 0.0 if x == "-" else float(x.replace(",", ""))
+
+    section = {"heading": "", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0, "value": 0.0,
+               "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+    pages, unparsed, grand_total = [], [], None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None or _LRG_SKIP_RE.match(line):
+                continue
+            grand = _LRG_GRAND_RE.match(line)
+            if grand:
+                grand_total = [num(grand.group(1)), num(grand.group(2))]
+                continue
+            row = row_re.match(line)
+            if not row:
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            name, label = row.group(2).strip(), row.group(3)
+            cost, value = num(row.group(7)), num(row.group(8))
+            asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)), "") \
+                or next(t for pat, t in labels if re.fullmatch(pat, label))
+            section["rows"] += 1
+            section["cost"] += cost
+            section["value"] += value
+            mapped_rows.append({
+                "issuer_name": name,
+                "investment_description": "",
+                "asset_type": asset_type,
+                "asset_type_source": "row",
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": row.group(6) or "",
+                "asset_identifier": "",
+                "interest_rate": row.group(4) or "",
+                "maturity_date": row.group(5) or "",
+                "section_heading": label,
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    grand_reconciled = None
+    if grand_total is not None:
+        section["subtotal"] = list(grand_total)
+        section["cost_diff"] = section["cost"] - grand_total[0]
+        section["value_diff"] = section["value"] - grand_total[1]
+        section["reconciled"] = abs(section["value_diff"]) <= tolerance and abs(section["cost_diff"]) <= tolerance
+        grand_reconciled = section["reconciled"] and not unparsed and section["rows"] > 0
+    else:
+        unparsed.append({"page_number": page_nums[-1] if page_nums else 0, "line": "no grand total"})
+        grand_reconciled = False
+    return {"pages": pages, "sections": [section], "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
 def _parse_shares_a_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
