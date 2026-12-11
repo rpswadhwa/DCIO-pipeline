@@ -920,6 +920,11 @@ PLAN_PARSERS = {
     # pp.2-237; its five PARTN./JV funds = cert JV $488.1M (2026-10-17).
     "136692740-008": {"name": "Northrop Grumman DB Master Trust Fixed Income Fund", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
+    # Northrop Grumman DB Master Trust Global Equity Fund: composite NDUC,
+    # pp.3-162; 29 PARTN./JV funds = cert JV $5,532,653,174, RIC $54,076,540 =
+    # cert MF (2026-12-11; was generic extraction, fund codes as names).
+    "136692740-016": {"name": "Northrop Grumman DB Master Trust Global Equity Fund", "layout": "bny_h30t",
+                      "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
     # Northrop Grumman DB Master Trust Private Credit Pool: one PARTN./JV
     # category, 11 funds = cert JV $1,754.3M (2026-10-16).
     "136692740-021": {"name": "Northrop Grumman DB Master Trust Private Credit Pool", "layout": "bny_h30t",
