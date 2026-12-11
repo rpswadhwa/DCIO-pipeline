@@ -216,6 +216,14 @@ MF_ROUTING_EXCLUDE_NAMES = frozenset({"see attached"})
 MF_MMF_NAME_PLANS: Dict[str, str] = {
     "430653611-001": r"^vanguard treasury moneymkt inv( |$)",
 }
+# Rows the alt router must never route for a plan (keyword/brand/sponsor passes; the override
+# pass is untouched). Lowercased-name regex per plan_id; add a plan only after checking its PDF.
+# (2026-12-11) IBM 401(k) Plan: two State Street index separate accounts of listed REITs --
+# "Real Estate Investment Trust (refer to Exhibit F)" $911.6M and "International Real Estate
+# Index (refer to Exhibit K)" $274.7M. Exhibits F/K list public REIT shares; certified JV = $0.
+ALT_SKIP_NAME_PLANS: Dict[str, str] = {
+    "130871985-005": r"(real estate investment trust|international real estate index).*exhibit [fk]\b",
+}
 BAD_REFERENCE_COMPARISON_OVERRIDES = frozenset({
     ("20251010135251NAL0018754754001", "202777218-002"),
 })
@@ -1246,6 +1254,17 @@ def _mf_mmf_plan_sql(glue_db: str) -> str:
     parts = [f"(s.ack_id IN (SELECT ack_id FROM {glue_db}.plan_asset_allocation WHERE plan_id = '{p}')"
              f" AND regexp_like(lower(trim(s.raw_entity_name)), '{rx}'))"
              for p, rx in sorted(MF_MMF_NAME_PLANS.items())]
+    return "(" + " OR ".join(parts) + ")"
+
+
+def _alt_skip_name_sql(glue_db: str) -> str:
+    """SQL predicate on staging alias s: the row is a plan-registered non-alt holding
+    (ALT_SKIP_NAME_PLANS) the alt router's keyword/brand/sponsor passes must skip."""
+    if not ALT_SKIP_NAME_PLANS:
+        return "false"
+    parts = [f"(s.ack_id IN (SELECT ack_id FROM {glue_db}.plan_asset_allocation WHERE plan_id = '{p}')"
+             f" AND regexp_like(lower(trim(s.raw_entity_name)), '{rx}'))"
+             for p, rx in sorted(ALT_SKIP_NAME_PLANS.items())]
     return "(" + " OR ".join(parts) + ")"
 
 
@@ -2428,6 +2447,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
     # raw_entity_name -- is at least as strong as the brand pass's bare brand-name match, so it should
     # never have been held to a stricter (hard-block) asset_type bar than the brand pass.
     brand_excluded = ", ".join("'" + t + "'" for t in sorted(ALT_EXCLUDED_ASSET_TYPES))
+    alt_skip_names = _alt_skip_name_sql(glue_db)
     noise_only = ", ".join("'" + t + "'" for t in sorted(ALT_NOISE_ASSET_TYPES))
     trusted = ", ".join("'" + t + "'" for t in sorted(ALT_BRAND_TRUSTED_ASSET_TYPES))
     re_fund_cond = _alt_re_fund_sql("regexp_replace(lower(s.raw_entity_name), '\\s+', ' ')")
@@ -2521,6 +2541,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
               ON lower(trim(s.raw_entity_name)) = v2._ekey
              AND coalesce(lower(trim(s.raw_sponsor_name)), '') = v2._skey
             WHERE s.ack_id IN ({ids})
+              AND NOT {alt_skip_names}
         ),
         phrase_matches AS (
             SELECT
@@ -2591,6 +2612,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
                     {debt_manager_case} AS _mgr
                 FROM {glue_db}.{staging_table} s
                 WHERE s.ack_id IN ({ids})
+                  AND NOT {alt_skip_names}
                   AND NOT EXISTS (
                       SELECT 1 FROM phrase_matched_rows p
                       WHERE p.ack_id = s.ack_id AND p.raw_entity_name = s.raw_entity_name
@@ -2681,6 +2703,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
                   ON lower(trim(s.raw_entity_name)) = v._ekey
                  AND coalesce(lower(trim(s.raw_sponsor_name)), '') = v._skey
                 WHERE s.ack_id IN ({ids})
+                  AND NOT {alt_skip_names}
                   AND s.raw_sponsor_name IS NOT NULL AND trim(s.raw_sponsor_name) <> ''
                   AND (lower(trim(s.asset_type)) IS NULL OR lower(trim(s.asset_type)) NOT IN ({brand_excluded}))
                   -- 2026-10-11: marker checked against sponsor+entity combined, not sponsor

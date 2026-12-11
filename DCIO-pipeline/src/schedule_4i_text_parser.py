@@ -684,6 +684,25 @@ Retirement Plan (ack 20261008082029NAL0026134817001, pp.37-48): commingled,
 hedge and private-equity funds less one 103-12 entity = its certified JV
 $3,331,216,456; grand total $5,253,782,820.
 
+A fifty-second layout, "summary_exhibit_funds" (2026-12-11), is a one-to-three
+page fund summary under the title "Schedule H, line 4i - Schedule of Assets
+(Held at End of Year)" whose rows wrap over several lines and end on the
+amount ("[*] <party> <description> [<shares> shares] [$] <value>"); lines with
+no amount are held and joined into the next row, a line starting "*" starts a
+new party, and the registry's summary_headings head sections. One summary line
+(exhibit_placeholder, "... (refer to Exhibit A - investments) <value>") stands
+for the exhibit printed on the following pages, whose rows are "<name> EQUITY
+— — <shares> <value>" with the first part of the name on the line above;
+"Total : EXHIBIT A ... $ <value>" ends the exhibit and the schedule, and must
+equal both the exhibit rows and the placeholder. Rows are typed by the
+registry (row_asset_types for the summary, exhibit_row_asset_types for the
+exhibit, then exhibit_default_asset_type). The other exhibits the summary
+refers to (separately managed accounts) stay as their summary lines. First
+seen on IBM 401(k) Plan (ack 20260717114259NAL0006085105001, pp.23-29):
+Exhibit A $9,855,559,291 = 160 funds; its mutual funds plus the Vanguard EM
+index fund = $8,401.9M (statements' Level 1 mutual funds $8,667.7M less the
+$264.4M money market fund).
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -822,6 +841,36 @@ PLAN_PARSERS = {
                                   "Dodge and Cox", "Artisan Partners", "Dimensional Fund Advisors", "GMO",
                                   "Grandeur Peak", "Shenkman Capital", "Tygh Capital Management Company",
                                   "Charles Schwab Bank – various", "Wrapper"]},
+    # IBM 401(k) Plan (2026-12-11, PDF pp.23-29): summary + Exhibit A (Expanded Choice -
+    # Select Funds). Exhibit A prints every fund "EQUITY"; the statements' note 3 puts
+    # $8,667.7M in mutual funds (Level 1) and $1,334.0M in "Other funds" at NAV, which
+    # the Capital Group Employee Benefit, FIAM Group Trust, Vanguard Target / Fiduciary
+    # Trust and PIMCO collective trust lines add up to ($1,333.0M). "RESERVES FEDERAL"
+    # (shares = value) is the money market fund. Exhibits B-T are separately managed
+    # accounts, kept as their summary lines; the Interest Income Fund is stable value.
+    "130871985-005": {"name": "IBM 401(k) Plan",
+                      "layout": "summary_exhibit_funds",
+                      "start_heading": r"^IBM 401\(k\) PLAN$",
+                      "summary_headings": [
+                          r"IBM Stock Fund", r"Mutual and Commingled Funds", r"Commingled and Other Funds",
+                          r"Separately-Managed Funds(?: \(continued\))?", r"Interest-Bearing Cash"],
+                      "skip_lines": [r"^Unit A$"],
+                      "exhibit_placeholder": r"\(refer to\s+Exhibit A - investments\)$",
+                      "exhibit_total": r"^Total : EXHIBIT A - Expanded Choice - Select Funds \$\s*([\d,]+)$",
+                      "row_asset_types": [
+                          (r"IBM Common Stock", "Employer Stock"),
+                          (r"Government Short-Term Investment Fund$", "Short-Term Investment Fund"),
+                          (r"Interest Income Fund \(refer to Exhibit T\b", "Stable Value Fund"),
+                          (r"\(refer to\s+Exhibit [B-S]\b", "Separate Account"),
+                          (r"^Notes receivable from participants\b", "Participant Loans"),
+                          (r"Emerging Markets Stock Index Fund Institutional Plus Shares$", "Mutual Fund"),
+                          (r"\bTrust\b|\bLTD\.|Liquidity Fund", "Common/Collective Trust Fund")],
+                      "exhibit_row_asset_types": [
+                          (r"^RESERVES FEDERAL$", "Money Market Fund"),
+                          (r"^US DOLLAR CASH$", "Cash"),
+                          (r"EMPLOYEE\s+BENEF|\bGROUP\s+TR\b|COLLECTIVE\s+INVT\s+TR|FIDUCIARY\s+TR\s+CO|"
+                           r"/\s*TRUST\s+I$|\bTR\s+I$", "Common/Collective Trust Fund")],
+                      "exhibit_default_asset_type": "Mutual Fund"},
     "221594774-001": {"name": "U.S. Retirement Plan",
                       "layout": "label_rows_grand",
                       "start_heading": r"^U\.S\. Retirement Plan$",
@@ -3698,6 +3747,23 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _QCV_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "summary_exhibit_funds":
+        # Title + start_heading on the summary's first page; run to the exhibit total.
+        opts = next((o for o in PLAN_PARSERS.values()
+                     if o.get("layout") == layout and o.get("start_heading") == start_heading), {})
+        total_re = re.compile(opts.get("exhibit_total", r"^Total : EXHIBIT A\b"), re.M)
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None and _SEF_TITLE_RE.search(text) and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if total_re.search(text):
+                        return run
+                    if len(run) > 12:
+                        return []
+        return []
     if layout == "label_rows_grand":
         # Plan name, title and columns on every page: run to the bare grand total.
         with pdfplumber.open(pdf_path) as pdf:
@@ -4050,6 +4116,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_qty_caret_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "shares_a_value":
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "summary_exhibit_funds":
+        return _parse_summary_exhibit_funds(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "label_rows_grand":
         return _parse_label_rows_grand(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "type_phrase_xx":
@@ -9216,6 +9284,129 @@ _SAV_NOSHARES_RE = re.compile(r"^(?P<desc>.*?)\s*\(a\)\s+\$?\s*(?P<value>[\d,]+)
 _SAV_LOANS_AMT_RE = re.compile(r"\$\s*-0-\s+([\d,]+)$")
 _SAV_TOTAL_RE = re.compile(r"^\$\s*([\d,]+)$")
 _SAV_FOOTER_RE = re.compile(r"^-\d+-$")
+
+
+_SEF_TITLE_RE = re.compile(r"^Schedule H, line 4i\s*-\s*Schedule of Assets \(Held at End of Year\)$", re.M | re.I)
+_SEF_AMOUNT_RE = re.compile(r"^(?P<text>.*?)\s*(?:(?P<shares>[\d,]+) shares\s+)?\$?\s*(?P<value>\d{1,3}(?:,\d{3})+|\d{1,3})$")
+_SEF_EXHIBIT_ROW_RE = re.compile(r"^(?P<name>.*?)\s*EQUITY\s+—\s+—\s+(?P<shares>[\d,]+)\s+\$?\s*(?P<value>[\d,]+)$")
+_SEF_EXHIBIT_CASH_RE = re.compile(r"^(?P<name>.+?)\s+—\s+—\s+—\s+(?P<value>[\d,]+)$")
+_SEF_SKIP_RE = re.compile(r"^(?:\* Party-In-Interest|n / a - Cost is not applicable|\d{1,3})$", re.I)
+
+
+def _parse_summary_exhibit_funds(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the summary_exhibit_funds layout (see module
+    docstring). The summary's exhibit placeholder line is not emitted; the
+    exhibit's rows replace it and must add up to both it and the exhibit total."""
+    options = options or {}
+    headings = [re.compile(f"^(?:{h})$") for h in options.get("summary_headings", [])]
+    skips = [re.compile(x) for x in options.get("skip_lines", [])]
+    placeholder_re = re.compile(options.get("exhibit_placeholder", r"\(refer to\s+Exhibit A\b"))
+    total_re = re.compile(options.get("exhibit_total", r"^Total : EXHIBIT A\b.*\$\s*([\d,]+)$"))
+    row_types = options.get("row_asset_types", [])
+    ex_types = options.get("exhibit_row_asset_types", [])
+    ex_default = options.get("exhibit_default_asset_type", "")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies, exhibit_first = {}, None
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            if exhibit_first is None and any(l.startswith("EXHIBIT A") for l in lines[:3]):
+                exhibit_first = page_num
+            start = next((j + 1 for j, l in enumerate(lines) if l == "(n/a)"), None)
+            if start is not None:
+                # The exhibit's first page adds a second header row under "(n/a)".
+                if start + 1 < len(lines) and lines[start].startswith("Maturity Interest"):
+                    start = next((j + 1 for j in range(start, min(start + 4, len(lines)))
+                                  if lines[j] == "Date Rate Par Value"), start)
+                lines = lines[start:]
+            bodies[page_num] = [l for l in lines if l and not _SEF_SKIP_RE.match(l)
+                                and not any(x.match(l) for x in skips)]
+
+    summary = {"heading": "Summary", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0,
+               "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+    exhibit = {"heading": "Exhibit", "asset_type": ex_default, "partial": False, "rows": 0, "cost": 0.0,
+               "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None, "reconciled": None}
+    pages, unparsed, held = [], [], []
+    heading, placeholder, ex_total, in_exhibit = "", None, None, False
+
+    def emit(rows, page_num, section, name, value, shares, asset_type, source):
+        section["rows"] += 1
+        section["value"] += value
+        rows.append({
+            "issuer_name": name, "investment_description": "", "asset_type": asset_type,
+            "asset_type_source": source, "par_value": "", "cost": "", "current_value": _fmt(value),
+            "units_or_shares": shares.replace(",", ""), "asset_identifier": "", "interest_rate": "",
+            "maturity_date": "", "section_heading": heading if section is summary else section["heading"],
+            "extraction_method": "sch4i_text", "page_number": page_num, "row_id": len(rows) + 1})
+
+    for page_num in page_nums:
+        mapped_rows = []
+        if page_num == exhibit_first:
+            if held:
+                unparsed.append({"page_number": page_num, "line": " / ".join(held)})
+            in_exhibit, held = True, []
+        for line in bodies[page_num]:
+            if ex_total is not None:
+                continue
+            if not in_exhibit:
+                if _SEF_TITLE_RE.match(line):
+                    held = []
+                    continue
+                if any(h.match(line) for h in headings):
+                    heading, held = line, []
+                    continue
+                if line.startswith("*"):
+                    held = []
+                m = _SEF_AMOUNT_RE.match(line)
+                if not m or line.endswith("%"):
+                    held.append(line)
+                    continue
+                text = re.sub(r"^\*\s*", "", " ".join(held + [m.group("text")]).strip())
+                held = []
+                value = float(m.group("value").replace(",", ""))
+                if placeholder_re.search(text):
+                    placeholder = value
+                    continue
+                asset_type = next((t for pat, t in row_types if re.search(pat, text, re.I)), "")
+                emit(mapped_rows, page_num, summary, text, value, m.group("shares") or "",
+                     asset_type, "row" if asset_type else "none")
+                continue
+            # Exhibit pages: header lines repeat only on its first page.
+            tot = total_re.match(line)
+            if tot:
+                ex_total = float(tot.group(1).replace(",", ""))
+                continue
+            m = _SEF_EXHIBIT_ROW_RE.match(line) or _SEF_EXHIBIT_CASH_RE.match(line)
+            if not m:
+                if "—" in line:
+                    unparsed.append({"page_number": page_num, "line": line})
+                else:
+                    held.append(line)
+                continue
+            name = " ".join(held + [m.group("name")]).strip()
+            held = []
+            value = float(m.group("value").replace(",", ""))
+            asset_type = next((t for pat, t in ex_types if re.search(pat, name)), "")
+            emit(mapped_rows, page_num, exhibit, name, value, m.groupdict().get("shares") or "",
+                 asset_type or ex_default, "row" if asset_type else "section")
+        pages.append({"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+                      "mapped_rows": [r for r in mapped_rows if float(r["current_value"] or 0)],
+                      "ocr_cells": [], "normalized_path": pdf_path})
+
+    if held:
+        unparsed.append({"page_number": page_nums[-1], "line": " / ".join(held)})
+    exhibit["subtotal"] = None if ex_total is None else [ex_total]
+    if ex_total is not None:
+        exhibit["value_diff"] = exhibit["value"] - ex_total
+        exhibit["reconciled"] = abs(exhibit["value_diff"]) <= max(1.0, 0.5 * exhibit["rows"])
+    grand_reconciled = (not unparsed and ex_total is not None and placeholder is not None
+                        and abs(placeholder - ex_total) <= 1.0 and summary["rows"] > 0)
+    return {"pages": pages, "sections": [summary, exhibit], "unparsed": unparsed,
+            "grand_total": None if placeholder is None else [summary["value"] + placeholder],
+            "grand_reconciled": grand_reconciled}
 
 
 _LRG_TITLE_RE = re.compile(r"^Schedule H, line 4i - Schedule of Assets \(Held at End of Year\)$", re.M)
