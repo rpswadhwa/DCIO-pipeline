@@ -24,3 +24,10 @@ def test_other_typed_maturity_rate_plans_unchanged():
     others = [o for pid, o in sp.PLAN_PARSERS.items()
               if o.get("layout") == "typed_maturity_rate" and pid != "131764242-001"]
     assert others and not any(o.get("columns_re") or o.get("x_tolerance") for o in others)
+
+
+def test_international_paper_2025_banner_title():
+    # (2026-12-12) IP 2025 prints "THE INTERNATIONAL PAPER CO ..." first on every page.
+    h = sp.PLAN_PARSERS["130872805-213"]["start_heading"]
+    assert re.match(h, "THE INTERNATIONAL PAPER CO RETIREMENT PLAN PENSION ACCOUNT PN213 EIN 13-0872805", re.I)
+    assert re.match(h, "International Paper Co Retirement Plan Pension Account", re.I)

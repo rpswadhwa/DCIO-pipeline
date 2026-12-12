@@ -1663,8 +1663,11 @@ PLAN_PARSERS = {
     "256263994-047": {"name": "Dominion Energy, Inc. Defined Benefit Master Trust", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
     # International Paper pension account: the whole composite, pp.26-244 (2026-10-16).
+    # 2025 prints an EFAST banner line "THE INTERNATIONAL PAPER CO RETIREMENT PLAN
+    # PENSION ACCOUNT PN213 ..." first on every page; pp.27-315 then reconcile,
+    # partnerships $1,600.7M = cert JV (2026-12-12).
     "130872805-213": {"name": "International Paper Co Retirement Plan Pension Account", "layout": "bny_h30t",
-                      "start_heading": r"^International\s+Paper\s+Co\s+Retirement\s+Plan\s+Pension\s+Account\b"},
+                      "start_heading": r"^(?:THE\s+)?International\s+Paper\s+Co\s+Retirement\s+Plan\s+Pension\s+Account\b"},
     # NRECA Retirement Security Plan: the whole composite, pp.27-342 (2026-10-16).
     "530116145-333": {"name": "NRECA Retirement Security Plan", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
