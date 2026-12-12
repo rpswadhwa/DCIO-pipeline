@@ -1444,6 +1444,28 @@ PLAN_PARSERS = {
                           (r"^corporate\s+stocks\s+-\s+common", "Common Stock"),
                           (r"^common\s+collective\s+trust\s+funds$", "Common/Collective Trust Fund"),
                           (r"^limited\s+partnerships/joint\s+venture\s+interests$", "Partnership Interest")]},
+    # IUOE Pension Fund of Eastern Pennsylvania and Delaware 2025 (2026-12-12): pp.31-42,
+    # "<Category>:" headings continued per page, "Total <category>" lines; limited
+    # partnerships $350,675,995 = cert JV. Hedge fund of funds $115.7M printed apart.
+    "236405239-001": {"name": "International Union of Operating Engineers Pension Fund of Eastern "
+                              "Pennsylvania and Delaware", "layout": "colon_heading_totals",
+                      "start_heading": r"^Form\s+5500,\s+Schedule\s+H,\s+Line\s+4i\s+EIN\s+No:\s+23-6405239$",
+                      "skip_lines": r"^Shares/\s+Interest\s+Maturity$|^Type\s+Principal\s+Rate\s+Date$"
+                                    r"|^-\s+\d+\s+-$|^\*\s+A\s+party-in-interest\s+as\s+defined\s+by\s+ERISA\.$",
+                      "continued_headings": True,
+                      "heading_lines": r"^Short\s+term\s+investments$",
+                      "join_next": r"^(?:Total\s+)?United\s+States\s+Government\s+and$",
+                      "section_types": [
+                          (r"^common\s+stock$", "Common Stock"),
+                          (r"^limited\s+partnerships$", "Partnership Interest"),
+                          (r"^corporate\s+obligations$", "Bond"),
+                          (r"^hedge\s+fund\s+of\s+funds$", "Hedge Fund"),
+                          (r"^common\s+collective\s+trust$", "Common/Collective Trust Fund"),
+                          (r"^united\s+states\s+government", "Bond"),
+                          (r"^housing\s+investment\s+trust\s+mutual\s+fund$", "Mutual Fund"),
+                          (r"^mortgage-backed\s+securities$", "Bond"),
+                          (r"^103-12\s+investment\s+entity$", "103-12 Investment Entity"),
+                          (r"^short\s+term\s+investments$", "Short-Term Investment Fund")]},
     # Kaleida Health Pension Growth Plan: pp.63-65 (KeyBank-certified). The
     # certified JV ($571M) is the hedge fund, private equity, global equity and
     # fixed income funds together (2026-10-17).
@@ -3010,7 +3032,10 @@ _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+
                              r"|^Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+Share/\s+Units\s+"
                              r"Cost\s+Current\s+value$"
                              # UC Health Retirement Plan, Clark Schaefer print (2026-12-11).
-                             r"|^\(a\)\s+Lessor,\s+or\s+Similar\s+Party\s+Shares/Par\s+Cost\s+Current\s+Value$", re.M)
+                             r"|^\(a\)\s+Lessor,\s+or\s+Similar\s+Party\s+Shares/Par\s+Cost\s+Current\s+Value$"
+                             # IUOE Pension Fund of Eastern Pennsylvania and Delaware (2026-12-12).
+                             r"|^Issuer,\s+Borrower\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par\s+or\s+Maturity\s+"
+                             r"Value\s+Cost\s+Value$", re.M)
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
 _CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
 # NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11);
@@ -8865,8 +8890,17 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
         so a section may drift by half a dollar per row.
       join_lead_digit: rejoin an amount split after its first digit ("1 18,583,406",
         "9 6,520,000"; UC Health 2026-12-11). Plan option only: a one-digit units
-        figure printed before an amount would be merged into it."""
+        figure printed before an amount would be merged into it.
+      continued_headings (2026-12-12, IUOE): "Common stock (continued):" carries
+        on the open "Common stock" category.
+      heading_lines: regex of category headings printed without a colon
+        ("Short term investments").
+      join_next: regex of lines that wrap onto the next ("Total United States
+        Government and" / "Government Agency obligations 44,463,415 45,711,988")."""
     options = options or {}
+    continued = options.get("continued_headings", False)
+    heading_re = re.compile(options["heading_lines"], re.I) if options.get("heading_lines") else None
+    join_next_re = re.compile(options["join_next"], re.I) if options.get("join_next") else None
     join_split = options.get("join_split_digits", False)
     join_lead = options.get("join_lead_digit", False)
     row_rounding = options.get("row_rounding", False)
@@ -8885,8 +8919,19 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             start = next((i + 1 for i, l in enumerate(lines) if _CHT_COLUMNS_RE.match(l)), None)
             if start is None:
                 return None
-            bodies[page_num] = [l for l in lines[start:] if l and not _CHT_FOOTER_RE.match(l)
-                                and not (skip_re and skip_re.match(l))]
+            body = [l for l in lines[start:] if l and not _CHT_FOOTER_RE.match(l)
+                    and not (skip_re and skip_re.match(l))]
+            if join_next_re:
+                joined = []
+                for l in body:
+                    if joined and join_next_re.match(joined[-1]):
+                        joined[-1] = joined[-1] + " " + l
+                    else:
+                        joined.append(l)
+                body = joined
+            if heading_re:
+                body = [l + ":" if heading_re.match(l) else l for l in body]
+            bodies[page_num] = body
 
     sections, unparsed, pages = [], [], []
     current = None
@@ -8927,6 +8972,9 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                 if wrapped:
                     unparsed.extend({"page_number": page_num, "line": w} for w in wrapped)
                     wrapped = []
+                if continued and is_open() and re.sub(r"\s*\(continued\)$", "", clean[:-1].strip(), flags=re.I) \
+                        == current["heading"]:
+                    continue   # the category carries on from the last page
                 if is_open() and current["rows"] == 1:
                     close(current["cost"], current["value"])   # a one-row category prints no total
                 if is_open():
