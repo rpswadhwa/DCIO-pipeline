@@ -1185,6 +1185,60 @@ PLAN_PARSERS = {
                            r"|^WCM\s+FOCUSED|^SIRIS|^PLATINUM\s+EQUITY|^TVM\s+LIFE|^CARLYLE|^CASTLELAKE|^ONE\s+ROCK"
                            r"|^FOUNDRY|^MCGINTY|^OPENGATE|^CRESTLINE|^GSO|^DAVIDSON\s+KEMPNER|^VIKING|^ARES\s+CAPITAL"
                            r"|^AUDAX", "Partnership Interest")]},
+    # Roche U.S. Retirement Plans Master Trust 2025: pp.35-126, one A-Z list with the
+    # filer's description mid-row and a bare "$ <cost> $ <value>" grand total. Checked
+    # against the PDF (2026-12-12): BlackRock "... F" index funds, Fidelity Group Trust,
+    # JPM Commingled Pension Trust, Wellington Trust Co and RITC are collective trusts
+    # though printed "MUTUAL FUND"; securities with "LP" in the issuer stay bonds/loans;
+    # "SELF MANAGED FUND OHIO EDISON" ($1.74B, cost 0) is not a private fund; the
+    # insurance contracts are general-account contracts.
+    "901131832-002": {"name": "Roche U.S. Retirement Plans Master Trust", "layout": "flat_cost_value",
+                      "start_heading": r"^Roche\s+U\.S\.\s+Retirement\s+Plans\s+Master\s+Trust$",
+                      "bare_grand": True, "grand_re": r"^\$\s*[\d,]+\s+\$\s*[\d,]+$",
+                      "nil_cost": r"#VALUE!",
+                      # Value ties to the dollar; the printed cost total ($2,193,459,431) is
+                      # $11,969,773,813 short of the rows' own costs (2026-12-12).
+                      "cost_tolerance": 11_969_773_814.0,
+                      "row_asset_types": [
+                          (r"^\w+\s+(?:IRS|CDS)\s", "Derivative"),
+                          (r"\b(?:SR\s+(?:UN)?SECURED|SECURED|COMPANY\s+GUAR|SUBORDINA\w*|TERM\s+LOAN\b|144A|REGS"
+                           r"|PASS\s+THRU|TBA|STRIP|BONDS)\b|\s\d{2}/\d{2}\s", "Bond"),
+                          (r"\bREIT\b|COMMON\s+STOCK|\bWARRANTS?$", "Common Stock"),
+                          (r"\bCF\s+\d{4}\b|COMMERCIAL\s+(?:REAL\s+ESTATE|MORTGAG)", "Bond"),
+                          (r"\b(?:INDEX\s+F|FUND\s+F)\s+MUTUAL\s+FUND$|^BLACKROCK\s+(?:MSCI|TOTAL\s+RETURN\s+BOND)"
+                           r"|^FIDELITY\s+GROUP\s+TR\b|^COMMINGLED\s+PENSION\s+TR\b|^WELLINGTON\s+TR\s+CO\b"
+                           r"|^RITC\s+GLOBAL\s+LISTED\s+INFRASTRUCTURE\s+F$", "Common/Collective Trust Fund"),
+                          (r"\bSTIF\b", "Short-Term Investment Fund"),
+                          (r"\bCONTRACT\b|^PRUDENTIAL\s+INS\s+\d", "Insurance General Account"),
+                          (r"^SELF\s+MANAGED\s+FUND\b", "Other Investments"),
+                          (r"\bMUTUAL\s+FUNDS?\b|^BAIRD\b", "Mutual Fund"),
+                          (r"^UBS\s+TRUMBULL\s+PROPERTY\b", "Real Estate")]},
+    # Jones Day Defined Benefit Master Trust 2025: pp.1-9, "<CUSIP> <name> <cost> <value>"
+    # in one A-Z list closed by "Per Above <value>". Typed from the PDF (2026-12-12): the
+    # nine "MFO" mutual funds = cert MF $469,075,769; the Vanguard Fiduciary Trust 500
+    # Index Trust and MFS Heritage Trust Co collective trust are CITs though "MFO"; CF
+    # Cevian / Elliott International / GoldenTree Offshore are hedge funds; Principal's
+    # U.S. Property Separate Account = cert pooled separate account $56,178,527; every
+    # other non-security row is a private fund (LP, DAC, offshore fund).
+    "346556769-007": {"name": "Jones Day Defined Benefit Master Trust", "layout": "flat_cost_value",
+                      "start_heading": r"^Schedule\s+H\s+\(Form\s+5500\s+-\s+4i\)\s+Jones\s+Day\b",
+                      "grand_re": r"^Per\s+Above\s+[\d,]+$", "grand_value": r"^Per\s+Above\s+([\d,]+)$",
+                      "row_id": r"^([A-Z0-9]{9})\s+",
+                      "skip": r"^Schedule\s+(?:H\s+\(Form|of\s+Assets\s+Held)|^Reconciliation\s+to\s+Schedule\s+H\b",
+                      "untyped_as": "Partnership Interest",
+                      # Rows add to $2 under "Per Above" (the filer's cents rounding).
+                      "value_tolerance": 2.0,
+                      # MFO first: "MFO VANGUARD ... LONG-TERM TREAS INDEX FD" is a mutual fund.
+                      "row_asset_types": [
+                          (r"^MFO\s.*\b(?:500\s+INDEX\s+TR|COLLECTIVE\s+INVT\s+TR)\b", "Common/Collective Trust Fund"),
+                          (r"^MFO\s", "Mutual Fund"),
+                          (r"\d%|\bDUE\b|\b\d{2}-\d{2}-\d{4}\b|\bTREAS\b|\bTREASURY\b|\bSTRIPPED\b", "Bond"),
+                          (r"^CF\s+(?:ARROWSTREET\s+EMERGING\s+MARKET\s+TRUST|WTC-CTF)\b", "Common/Collective Trust Fund"),
+                          (r"^CF\s+PRINCIPAL\s+REAL\s+ESTATE\b.*SEPARATE\s+ACCT", "Separate Account"),
+                          (r"^CF\s+(?:CEVIAN|ELLIOTT\s+INTERNATIONAL|GOLDENTREE\s+MULTISECTOR)\b", "Hedge Fund"),
+                          (r"^NT\s+COLLECTIVE\s+SHORT\s+TERM|^CASH\s+HELD\b", "Short-Term Investment Fund"),
+                          (r"^ROOT\s+INC\b", "Common Stock"),
+                          (r"^CARLYLE\s+REALTY\s+PARTNERS\b", "Real Estate")]},
     # Koch DB Master Trust: pp.2-4, no total; every row no pattern types is a
     # private fund (Dyal, Kayne, CD&R, Starwood, co-invests) (2026-10-16).
     "256263968-001": {"name": "Koch Companies Defined Benefit Master Trust", "layout": "flat_cost_value",
@@ -2536,7 +2590,11 @@ _FCV_HEADER_RE = re.compile(r"^Security\s+Name,\s+Maturity\s+Date,\s+and\s+Rate\
                             # Twin City Hospitals - Minnesota Nurses Association Pension Plan's (2026-10-17).
                             r"|^Similar\s+Party\s+Collateral,\s+Par,\s+or\s+Maturity\s+Value\s+Cost\s+Market$"
                             # ExxonMobil Pension Plan's (2026-10-17).
-                            r"|^SECURITY\s+DESCRIPTION\s+INTEREST\s+MATURITY\s+PAR\s+VALUE/\s+COST\s+CURRENT$",
+                            r"|^SECURITY\s+DESCRIPTION\s+INTEREST\s+MATURITY\s+PAR\s+VALUE/\s+COST\s+CURRENT$"
+                            # Roche U.S. Retirement Plans Master Trust 2025 (2026-12-12).
+                            r"|^IDENTITY\s+OF\s+ISSUER\s+AND\s+DESCRIPTION\s+OF\s+INVESTMENT\s+COST\s+CURRENT\s+VALUE$"
+                            # Jones Day Defined Benefit Master Trust 2025 (2026-12-12).
+                            r"|^CUSIP\s+IDENTITY\s+OF\s+ISSUE,\s+BORROWER,\s+LESSOR\s+OR\s+SIMILAR\s+PARTY\s+COST\s+CURRENT\s+VALUE$",
                             re.M)
 # Headers whose rows print "<shares/par> <cost> <value>".
 _FCV_PAR_HEADER_RE = re.compile(r"^Security\s+Description\s+1\s+.*\bShares/Par\s+Base\s+Cost\b"
@@ -3908,7 +3966,8 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
             "category_rate_totals": (_CRT_COLUMNS_RE, _CRT_GRAND_RE),
             "year_end_package": (_YEP_COLUMNS_RE, _YEP_GRAND_RE),
             "summary_attached": (_SA_COLUMNS_RE, _SA_CLOSING_RE)}[layout]
-        if layout == "typed_maturity_rate":
+        # Roche 2025 (flat_cost_value) ends on a bare "$ <cost> $ <value>" (2026-12-12).
+        if layout in ("typed_maturity_rate", "flat_cost_value"):
             total_re = next((re.compile(o["grand_re"], re.I | re.M) for o in PLAN_PARSERS.values()
                              if o.get("layout") == layout and o.get("start_heading") == start_heading
                              and o.get("grand_re")), total_re)
@@ -4576,7 +4635,11 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                       PLAN_PARSERS.get(plan_id, {}).get("shs_split", False),
                                       PLAN_PARSERS.get(plan_id, {}).get("rate_column", False),
                                       PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1),
-                                      PLAN_PARSERS.get(plan_id, {}).get("cost_tolerance", 1.0))
+                                      PLAN_PARSERS.get(plan_id, {}).get("cost_tolerance", 1.0),
+                                      PLAN_PARSERS.get(plan_id, {}).get("nil_cost", ""),
+                                      PLAN_PARSERS.get(plan_id, {}).get("row_id", ""),
+                                      PLAN_PARSERS.get(plan_id, {}).get("grand_value", ""),
+                                      PLAN_PARSERS.get(plan_id, {}).get("value_tolerance", 1.0))
     if layout == "cpa_total_lines":
         return _parse_cpa_total_lines(pdf_path, page_nums)
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -5475,7 +5538,9 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                            row_types: Optional[List] = None, word_lines: bool = False,
                            bare_grand: bool = False, skip: str = "", running_totals: bool = False,
                            shs_split: bool = False, rate_column: bool = False,
-                           amount_scale: int = 1, cost_tolerance: float = 1.0) -> Optional[Dict]:
+                           amount_scale: int = 1, cost_tolerance: float = 1.0,
+                           nil_cost: str = "", row_id: str = "", grand_value: str = "",
+                           value_tolerance: float = 1.0) -> Optional[Dict]:
     """parse_schedule_4i_pages for the flat_cost_value layout. The first page
     must carry the column header and the last the "Total investments" line.
     untyped_as (registry) types rows no name pattern matched, for a list whose
@@ -5493,8 +5558,17 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
     amounts, a dividend yield for stocks ("0.000" for funds); both are cut
     from the name; word_lines is needed too, as extract_text splits digits. amount_scale (registry): amounts are in this many dollars
     (ExxonMobil, 2026-10-17). cost_tolerance (registry): dollars the
-    cost sum may miss the printed cost total by; value must still tie to $1 (Boeing 2025, 2026-12-10)."""
+    cost sum may miss the printed cost total by; value must still tie to $1 (Boeing 2025, 2026-12-10).
+    nil_cost (registry): pattern of a token printed in place of a row's cost, read as no
+    cost (Roche 2025's spreadsheet "#VALUE!", 2026-12-12). row_id (registry): pattern at
+    the start of a row whose group 1 is its identifier, cut from the name. grand_value
+    (registry): pattern of the grand-total line whose group 1 is the value alone, no cost
+    total printed (Jones Day 2025's "Per Above <value>", 2026-12-12). value_tolerance
+    (registry): dollars the value sum may miss the grand total by, default $1."""
     skip_re = re.compile(skip) if skip else None
+    nil_cost_re = re.compile(r"(?<=\s)(?:" + nil_cost + r")(?=\s+-?[\d,.]+$)") if nil_cost else None
+    row_id_re = re.compile(row_id) if row_id else None
+    grand_value_re = re.compile(grand_value) if grand_value else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -5526,6 +5600,12 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 continue
             # "$" prints as its own token on the first and total lines.
             clean = " ".join(tok for tok in line.split() if tok != "$")
+            if nil_cost_re:
+                clean = nil_cost_re.sub("-", clean)
+            gv = grand_value_re.match(clean) if grand_value_re else None
+            if gv and grand_total is None:
+                grand_total = [None, float(gv.group(1).replace(",", ""))]
+                continue
             t = _trailing_nums(clean, n_amounts)
             if running_totals and t and not t[0]:
                 running = t[1][-2:]
@@ -5550,6 +5630,11 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 unparsed.append({"page_number": page_num, "line": line})
                 continue
             title = t[0].lstrip("* ").strip()
+            ident = ""
+            if row_id_re:
+                m = row_id_re.match(title)
+                if m:
+                    ident, title = m.group(1), title[m.end():].strip()
             units = ""
             if shs_split:
                 m = re.match(r"^.*?\s+([\d,]+)\s+s\w?s\s+(.+)$", title)
@@ -5584,7 +5669,7 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 "cost": _fmt(None if cost is None else cost * amount_scale),
                 "current_value": _fmt(value * amount_scale),
                 "units_or_shares": units,
-                "asset_identifier": "",
+                "asset_identifier": ident,
                 "interest_rate": (m[0] if rate_m else m.group(1)) if m else "",
                 "maturity_date": (m[1] if rate_m else m.group(2)) if m else "",
                 "section_heading": "",
@@ -5598,10 +5683,11 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
         })
 
     section["subtotal"] = grand_total
-    section["cost_diff"] = None if grand_total is None else section["cost"] - grand_total[0]
+    section["cost_diff"] = None if grand_total is None or grand_total[0] is None else section["cost"] - grand_total[0]
     section["value_diff"] = None if grand_total is None else section["value"] - grand_total[1]
     section["reconciled"] = None if grand_total is None else (
-        abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= cost_tolerance)
+        abs(section["value_diff"]) <= value_tolerance
+        and (section["cost_diff"] is None or abs(section["cost_diff"]) <= cost_tolerance))
     return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": section["reconciled"]}
 
