@@ -1633,6 +1633,38 @@ PLAN_PARSERS = {
                           (r"103-12", "103-12 Investment Entity"),
                           (r"common/collective\s+trusts$", "Common/Collective Trust Fund"),
                           (r"registered\s+investment\s+companies$", "Mutual Fund")]},
+    # HP Inc. Master Trust 2025 (2026-12-12): pp.5-80, "<SECURITY ID> <description> <cost>
+    # <value>" rows under caps headings, "TOTAL <heading> <cost> <value>" totals, no grand
+    # total (the schedule ends "TOTAL DFE INVESTMENTS"). Limited partnerships/venture capital
+    # $367,669,315 = cert JV. Small amounts print split ("4 20 3 85" = 420 / 385); two
+    # auditor adjustment lines carry a value only.
+    "941081436-124": {"name": "HP Inc. Master Trust", "layout": "colon_heading_totals",
+                      "start_heading": r"^HP\s+INC\.\s+MASTER\s+TRUST$",
+                      "skip_lines": r"^\*\s+Party-in-interest$|^TOTAL\s+DFE\s+INVESTMENTS\s",
+                      "heading_lines": r"^(?:INTEREST-BEARING\s+CASH|CORPORATE\s+DEBT\s+INSTRUMENTS"
+                                       r"|PREFERRED\s+OR\s+CONVERTIBLE\s+STOCK|CORPORATE\s+STOCK\s+-\s+COMMON"
+                                       r"|OTHER\s+INVESTMENTS|COMMON/COLLECTIVE\s+TRUST|103-12\s+investment\s+entities"
+                                       r"|REGISTERED\s+INVESTMENT\s+COMPANIES)$",
+                      "split_small_amounts": True, "cents_amounts": True, "row_rounding": True,
+                      # Other investments (swaps, futures, repo): value ties to $13 but the printed
+                      # cost total is $16.3M off its own lines (filer's), so value only there.
+                      "value_only_sections": r"^OTHER\s+INVESTMENTS$",
+                      "value_only_lines": r"^(?:Other\s+Investments\s+Adjustments|AJE\s+\d+\s+\(\S+\)\s+-\s+"
+                                          r"Partnership\s+Adjustments)\s+\[[^\]]+\]\s+(\(?[\d,]+\)?)$",
+                      "row_id_re": r"^([A-Z0-9]{9})\s+",
+                      "totals_two_amounts": True,
+                      "no_grand": True,
+                      "section_types": [
+                          (r"^interest-bearing\s+cash$", "Cash"),
+                          (r"government\s+securities", "Bond"),
+                          (r"^corporate\s+debt", "Bond"),
+                          (r"^preferred\s+or\s+convertible", "Preferred Stock"),
+                          (r"^corporate\s+stock\s+-\s+common$", "Common Stock"),
+                          (r"^other\s+investments$", "Other"),
+                          (r"^limited\s+partnerships/venture\s+capital", "Partnership Interest"),
+                          (r"^common/collective\s+trust$", "Common/Collective Trust Fund"),
+                          (r"^103-12", "103-12 Investment Entity"),
+                          (r"^registered\s+investment\s+companies$", "Mutual Fund")]},
     # Kaleida Health Pension Growth Plan: pp.63-65 (KeyBank-certified). The
     # certified JV ($571M) is the hedge fund, private equity, global equity and
     # fixed income funds together (2026-10-17).
@@ -3234,7 +3266,12 @@ _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+
                              r"Value\s+Cost\s+Value$"
                              # Hess Corporation Employees' Pension Plan (2026-12-12).
                              r"|^including\s+Maturity\s+Date,\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par,\s+or\s+"
-                             r"Maturity\s+Value\s+Shares\s+Cost\s+Current\s+Value$", re.M)
+                             r"Maturity\s+Value\s+Shares\s+Cost\s+Current\s+Value$"
+                             # HP Inc. Master Trust (2026-12-12; "Matuity" as printed).
+                             r"|^\(a\)\s+SECURITY\s+ID\s+Lessor,\s+or\s+Similar\s+Party\s+Collateral,\s+and\s+Par\s+"
+                             r"or\s+Matuity\s+Value\s+\(d\)\s+COST\s+VALUE$", re.M)
+# HP Inc. Master Trust ends on "TOTAL DFE INVESTMENTS", with no grand total (2026-12-12).
+_CHT_LAST_PAGE_RE = re.compile(r"(?m)^TOTAL\s+DFE\s+INVESTMENTS\s+[\d,]+\s+[\d,]+$")
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
 _CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
 # NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11);
@@ -4455,7 +4492,7 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     start = page_num
                 if start is not None:
                     run.append(page_num)
-                    if _CHT_GRAND_RE.search(text):
+                    if _CHT_GRAND_RE.search(text) or _CHT_LAST_PAGE_RE.search(text):
                         return run
         return []
     if layout == "bold_heading_totals":
@@ -9202,8 +9239,27 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
       cents_amounts (2026-12-12, Hess): amounts print with cents, so a trailing
         decimal is an amount, not a wrapped description.
       totals_with_units (2026-12-12, Hess): "Total <open category> <units> <cost>
-        <value>" closes the category on its last two amounts."""
+        <value>" closes the category on its last two amounts.
+      HP Inc. Master Trust options (2026-12-12), plan-only:
+      split_small_amounts: amounts under 1,000 print split into digit groups ("... DD
+        11/01/08 4 20 3 85" = cost 420, value 385; "... - 7 1" = nil cost, value 71).
+      value_only_lines: regex whose group(1) is the value of a line with no cost (auditor
+        adjustments); it is a row of the open category.
+      row_id_re: regex whose group(1) is a leading security id, moved to asset_identifier.
+      totals_two_amounts: a "Total ..." line closes the open category on its last two
+        amounts even when a "-" in its label reads as a third ("TOTAL CORPORATE STOCK -
+        COMMON <cost> <value>").
+      value_only_sections: regex of category names whose printed cost total is not the sum
+        of its lines; they must tie on value only.
+      no_grand: the schedule prints no grand total; grand_reconciled is None when every
+        category ties and nothing is unparsed, else False."""
     options = options or {}
+    split_small = options.get("split_small_amounts", False)
+    value_only_re = re.compile(options["value_only_lines"]) if options.get("value_only_lines") else None
+    row_id_re = re.compile(options["row_id_re"]) if options.get("row_id_re") else None
+    totals_two = options.get("totals_two_amounts", False)
+    no_grand = options.get("no_grand", False)
+    value_only_sec = re.compile(options["value_only_sections"], re.I) if options.get("value_only_sections") else None
     continued = options.get("continued_headings", False)
     heading_re = re.compile(options["heading_lines"], re.I) if options.get("heading_lines") else None
     join_next_re = re.compile(options["join_next"], re.I) if options.get("join_next") else None
@@ -9254,7 +9310,8 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
         current["cost_diff"] = current["cost"] - cost
         current["value_diff"] = current["value"] - value
         tol = tolerance(current["rows"])
-        current["reconciled"] = abs(current["cost_diff"]) <= tol and abs(current["value_diff"]) <= tol
+        current["reconciled"] = (abs(current["cost_diff"]) <= tol or bool(
+            value_only_sec and value_only_sec.search(current["heading"]))) and abs(current["value_diff"]) <= tol
 
     def is_open():
         return current is not None and current["subtotal"] is None
@@ -9268,6 +9325,24 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                 line = re.sub(r"(\d) (,\d{3})", r"\1\2", line)
             if join_lead:
                 line = re.sub(r"(?<![\d,.])(\d) (\d{0,2},\d{3})", r"\1\2", line)
+            if split_small:
+                line = re.sub(r"\s(\d{1,2}) (\d{1,2}) (\d{1,2}) (\d{1,2})$", r" \1\2 \3\4", line)
+                line = re.sub(r"\s-\s(\d{1,2}) (\d{1,2})$", r" - \1\2", line)
+            if value_only_re and is_open() and not wrapped:
+                m = value_only_re.match(line)
+                if m:
+                    value = _num(m.group(1))
+                    current["rows"] += 1
+                    current["value"] += value
+                    mapped_rows.append({
+                        "issuer_name": "", "investment_description": line[:m.start(1)].strip(),
+                        "asset_type": current["asset_type"],
+                        "asset_type_source": "heading" if current["asset_type"] else "none",
+                        "par_value": "", "cost": "", "current_value": _fmt(value), "units_or_shares": "",
+                        "asset_identifier": "", "interest_rate": "", "maturity_date": "",
+                        "section_heading": current["heading"], "extraction_method": "sch4i_text",
+                        "page_number": page_num, "row_id": len(mapped_rows) + 1})
+                    continue
             toks = [tok for tok in line.split() if tok != "$"]
             if units_word:
                 toks = [tok for i, tok in enumerate(toks)
@@ -9312,7 +9387,7 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                     close(*t3[1][1:])
                     continue
             if _CHT_TOTAL_RE.match(t2[0]) and is_open() and not wrapped and (
-                    _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])):
+                    totals_two or _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])):
                 close(*t2[1])
                 continue
             if (t2[0] == "" or _CHT_GRAND_LABEL_RE.match(t2[0])) and not is_open() and not wrapped:
@@ -9329,6 +9404,9 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             ident = _CHT_ID_RE.search(title)
             if ident:
                 title = title[:ident.start()].strip()
+            elif row_id_re and row_id_re.match(title):
+                ident = row_id_re.match(title)
+                title = title[ident.end():].strip()
             if not is_open() or not title:
                 unparsed.append({"page_number": page_num, "line": line})
                 continue
@@ -9364,6 +9442,9 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
     grand_reconciled = grand_total is not None and not unparsed and all(s["reconciled"] for s in sections) \
         and abs(sum(s["value"] for s in sections) - grand_total[1]) <= grand_tol \
         and abs(sum(s["cost"] for s in sections) - grand_total[0]) <= grand_tol
+    if no_grand and grand_total is None:
+        grand_reconciled = None if (sections and not unparsed and all(s["reconciled"] for s in sections)) \
+            else False
     return {"pages": pages, "sections": sections, "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
