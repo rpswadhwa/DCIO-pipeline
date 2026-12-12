@@ -1191,7 +1191,12 @@ PLAN_PARSERS = {
     "131764242-001": {"name": "The New York Hotel Trades Council and Hotel Association of New York City, "
                               "Inc. Pension Fund",
                       "layout": "typed_maturity_rate", "colon_headings": True,
-                      "start_heading": r"^ASSOCIATION\s+OF\s+NEW\s+YORK\s+CITY,\s+INC\.\s+PENSION\s+FUND$",
+                      # 2025 wraps the title one line earlier and prints its own
+                      # bare column header, words run together at the default
+                      # x_tolerance (2026-12-12).
+                      "start_heading": r"^(?:ASSOCIATION\s+OF\s+)?NEW\s+YORK\s+CITY,\s+INC\.\s+PENSION\s+FUND$",
+                      "columns_re": r"^\(a\)\s+\(b\)\s+\(c\)\s+\(d\)\s+\(e\)$", "x_tolerance": 1,
+                      "skip_lines": r"^See\s+Independent\s+Auditor's\s+Report$|^\*\s*Party-in-Interest,",
                       "grand_re": r"^Total\s+Assets\s+Held\s+\$",
                       "heading_asset_types": [(r"^Partnerships", "Partnership Interest"),
                                               (r"^Corporate\s+Bonds", "Bond")]},
@@ -3696,6 +3701,11 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         tmr_upright = layout == "typed_maturity_rate" and any(
             o.get("upright_chars") for o in PLAN_PARSERS.values()
             if o.get("layout") == layout and o.get("start_heading") == start_heading)
+        # NY Hotel Trades 2025: its own column header, read at x_tolerance 1 (2026-12-12).
+        tmr_plan = next((o for o in PLAN_PARSERS.values() if layout == "typed_maturity_rate"
+                         and o.get("layout") == layout and o.get("start_heading") == start_heading), {})
+        if tmr_plan.get("columns_re"):
+            header_re = re.compile(tmr_plan["columns_re"], re.I | re.M)
         with pdfplumber.open(pdf_path) as pdf:
             for page_num, page in enumerate(pdf.pages, start=1):
                 if tmr_upright:
@@ -3704,11 +3714,19 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if layout == "typed_maturity_rate":
                     _decode_calibri_cids(page)
                 text = _nhr_text(page) if layout == "nt_held_regions" else (
-                    _word_line_text(page) if fcv_word_lines else _upright_text(page))
+                    _word_line_text(page) if fcv_word_lines
+                    else _upright_text(page, tmr_plan["x_tolerance"]) if tmr_plan.get("x_tolerance")
+                    else _upright_text(page))
                 if layout == "summary_attached":
                     text = "\n".join(_sa_join_split_amounts(l) for l in text.splitlines())
+                if tmr_plan.get("columns_re"):
+                    page_lines = [l.strip() for l in text.splitlines()]
+                    end = next((i for i, l in enumerate(page_lines) if header_re.match(l)), 0)
+                    page_headings = [l for l in page_lines[:end] if l]
+                else:
+                    page_headings = _headings(text, layout)
                 if start is None and header_re.search(text) and any(
-                        re.match(start_heading, h, re.I) for h in _headings(text, layout)):
+                        re.match(start_heading, h, re.I) for h in page_headings):
                     start = page_num
                 if start is not None:
                     if layout == "flat_cost_value" and page_num > start and _FCV_NEXT_SCHEDULE_RE.search(text):
@@ -6721,6 +6739,12 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
       upright_chars: the filer flags every character non-upright without
         rotating the page; they are read as upright, here and in
         find_schedule_4i_pages (Elliott 2025, 2026-12-11).
+      columns_re: the plan's own last column-header line, used in place of
+        _TMR_COLUMNS_RE here and in find_schedule_4i_pages (NY Hotel Trades
+        2025's bare "(a) (b) (c) (d) (e)", 2026-12-12).
+      x_tolerance: pdfplumber's, for reading the pages here and in
+        find_schedule_4i_pages; NY Hotel Trades 2025 runs every word together
+        at the default 3 (2026-12-12).
     A heading ending "(continued)" or "- Continued" (Abbott - AbbVie) reopens
     its section if still open; a closed section's heading printed again opens
     a new section (USAA's 401(h) account repeats the pension's headings)."""
@@ -6747,6 +6771,7 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
 
     wrapped_re = re.compile(options["wrapped_row"]) if options.get("wrapped_row") else None
     grand_re = re.compile(options["grand_re"], re.I) if options.get("grand_re") else _TMR_GRAND_RE
+    columns_re = re.compile(options["columns_re"], re.I) if options.get("columns_re") else _TMR_COLUMNS_RE
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -6760,9 +6785,9 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
             # Padding spaces drawn over digits split "24,894" into "2 4,894".
             page = _decode_calibri_cids(pdf.pages[page_num - 1])
             text_lines[page_num] = _drop_overlapping_spaces(page).extract_text_lines(
-                return_chars=True)
+                return_chars=True, x_tolerance=options.get("x_tolerance", 3))
         # 3M prints the header only on its first page.
-        if not any(_TMR_COLUMNS_RE.match(tl["text"].strip()) for tl in text_lines[page_nums[0]]):
+        if not any(columns_re.match(tl["text"].strip()) for tl in text_lines[page_nums[0]]):
             return None
 
     def close(section: Dict, subtotal: List[float]) -> None:
@@ -6789,7 +6814,7 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
     section_rows = []   # closing_names: mapped rows of the open section
     for page_num in page_nums:
         lines = [tl["text"].strip() for tl in text_lines[page_num]]
-        start = next((i + 1 for i, l in enumerate(lines) if _TMR_COLUMNS_RE.match(l)), 0)
+        start = next((i + 1 for i, l in enumerate(lines) if columns_re.match(l)), 0)
         mapped_rows = []
         for line, tl in zip(lines[start:], text_lines[page_num][start:]):
             if not line or re.fullmatch(r"\d+", line) or grand_total is not None or _TMR_SKIP_RE.match(line):
