@@ -1466,6 +1466,29 @@ PLAN_PARSERS = {
                           (r"^mortgage-backed\s+securities$", "Bond"),
                           (r"^103-12\s+investment\s+entity$", "103-12 Investment Entity"),
                           (r"^short\s+term\s+investments$", "Short-Term Investment Fund")]},
+    # Hess Corporation Employees' Pension Plan 2025 (2026-12-12): pp.19-67, colon-less
+    # headings, "Total <heading> <shares> <cost> <value>" totals, amounts in cents.
+    # Partnerships $494,076,065.05; 103-12 entities $192,493,497.09 kept as printed.
+    "134921002-333": {"name": "Hess Corporation Employees' Pension Plan", "layout": "colon_heading_totals",
+                      "start_heading": r"^EIN\s+#13-4921002$",
+                      "skip_lines": r"^\*\s+Indicates\s+party-in-interest\s+to\s+the\s+Plan\.$",
+                      "cents_amounts": True,
+                      "totals_with_units": True,
+                      "heading_lines": r"^(?:U\.S\.\s+Government\s+Securities|Other\s+Government\s+Securities"
+                                       r"|Corporate\s+Debt\s+Instruments\s+-\s+(?:Preferred|Other)"
+                                       r"|Corporate\s+Stock\s+[–-]\s+(?:Preferred|Common)"
+                                       r"|Partnership/Joint\s+Venture\s+Interests"
+                                       r"|Value\s+of\s+Interest\s+in\s+(?:103-12\s+Investment\s+Entities"
+                                       r"|Common/Collective\s+Trusts|Registered\s+Investment\s+Companies))$",
+                      "section_types": [
+                          (r"government\s+securities$", "Bond"),
+                          (r"^corporate\s+debt", "Bond"),
+                          (r"^corporate\s+stock\s+[–-]\s+preferred$", "Preferred Stock"),
+                          (r"^corporate\s+stock\s+-\s+common$", "Common Stock"),
+                          (r"^partnership/joint\s+venture", "Partnership Interest"),
+                          (r"103-12", "103-12 Investment Entity"),
+                          (r"common/collective\s+trusts$", "Common/Collective Trust Fund"),
+                          (r"registered\s+investment\s+companies$", "Mutual Fund")]},
     # Kaleida Health Pension Growth Plan: pp.63-65 (KeyBank-certified). The
     # certified JV ($571M) is the hedge fund, private equity, global equity and
     # fixed income funds together (2026-10-17).
@@ -3049,7 +3072,10 @@ _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+
                              r"|^\(a\)\s+Lessor,\s+or\s+Similar\s+Party\s+Shares/Par\s+Cost\s+Current\s+Value$"
                              # IUOE Pension Fund of Eastern Pennsylvania and Delaware (2026-12-12).
                              r"|^Issuer,\s+Borrower\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par\s+or\s+Maturity\s+"
-                             r"Value\s+Cost\s+Value$", re.M)
+                             r"Value\s+Cost\s+Value$"
+                             # Hess Corporation Employees' Pension Plan (2026-12-12).
+                             r"|^including\s+Maturity\s+Date,\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par,\s+or\s+"
+                             r"Maturity\s+Value\s+Shares\s+Cost\s+Current\s+Value$", re.M)
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
 _CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
 # NextEra closes with "Total Investments (Held at End of Year) $ <cost> $ <value>" (2026-12-11);
@@ -3057,7 +3083,9 @@ _CHT_DATED_TOTAL_RE = re.compile(r"\bat\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}:?$")
 _CHT_GRAND_LABEL_RE = re.compile(r"^Grand\s+Total$|^Total\s+Investments(?:\s+\(Held\s+at\s+End\s+of\s+Year\))?$", re.I)
 _CHT_GRAND_RE = re.compile(r"(?m)^(?:Grand\s+Total\s+|Total\s+Investments\s+\(Held\s+at\s+End\s+of\s+Year\)\s+)?"
                            r"\$\s*[\d,]+\s+\$\s*[\d,]+$"
-                           r"|^Total\s+investments\s+\$\s*\d[\d ,]*\s+\$\s*\d[\d ,]*$")
+                           r"|^Total\s+investments\s+\$\s*\d[\d ,]*\s+\$\s*\d[\d ,]*$"
+                           # Hess prints cents and no "$" (2026-12-12).
+                           r"|^Total\s+Investments\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}$")
 _CHT_WRAPPED_RE = re.compile(r"\b(?:CUSIP|SEDOL):$")
 # A row's trailing "CUSIP: <id>" / "SEDOL: ^ <id>" (2026-10-20): moved to asset_identifier,
 # since the staging writer drops every name containing CUSIP/SEDOL as a continuation-line
@@ -8934,7 +8962,11 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
       heading_lines: regex of category headings printed without a colon
         ("Short term investments").
       join_next: regex of lines that wrap onto the next ("Total United States
-        Government and" / "Government Agency obligations 44,463,415 45,711,988")."""
+        Government and" / "Government Agency obligations 44,463,415 45,711,988").
+      cents_amounts (2026-12-12, Hess): amounts print with cents, so a trailing
+        decimal is an amount, not a wrapped description.
+      totals_with_units (2026-12-12, Hess): "Total <open category> <units> <cost>
+        <value>" closes the category on its last two amounts."""
     options = options or {}
     continued = options.get("continued_headings", False)
     heading_re = re.compile(options["heading_lines"], re.I) if options.get("heading_lines") else None
@@ -8943,6 +8975,8 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
     join_lead = options.get("join_lead_digit", False)
     row_rounding = options.get("row_rounding", False)
     units_word = options.get("units_word")
+    cents = options.get("cents_amounts", False)
+    totals_units = options.get("totals_with_units", False)
     skip_re = re.compile(options["skip_lines"], re.I) if options.get("skip_lines") else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
@@ -9004,7 +9038,7 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                         if not (tok == units_word and i and _NUM_RE.match(toks[i - 1]))]
             clean = " ".join(toks)
             t2 = _trailing_nums(clean, 2)
-            if t2 is not None and "." in clean.split()[-1]:
+            if t2 is not None and "." in clean.split()[-1] and not cents:
                 t2 = None   # amounts are whole dollars: "... TRANCHE # TR 10 3.7" is a wrapped description
             if t2 is None and clean.endswith(":") and not _CHT_WRAPPED_RE.search(clean):
                 if wrapped:
@@ -9035,6 +9069,12 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             # A total prints two amounts; "TOTAL CAPITAL INTL SA ..." is a row with three.
             # NextEra's "Total ... Securities on loan at December 31, 2025 $ <cost> $ <value>"
             # ends its label in a year, which is not a third amount (2026-12-11).
+            if totals_units and is_open() and not wrapped:
+                t3 = _trailing_nums(clean, 3)
+                norm = lambda x: re.sub(r"\s*[–—-]\s*", "-", x).lower()
+                if t3 and norm(t3[0]) == norm("Total " + current["heading"]):
+                    close(*t3[1][1:])
+                    continue
             if _CHT_TOTAL_RE.match(t2[0]) and is_open() and not wrapped and (
                     _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])):
                 close(*t2[1])
