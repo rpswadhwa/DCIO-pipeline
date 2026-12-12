@@ -1499,6 +1499,13 @@ PLAN_PARSERS = {
     # schedule, pp.245-317, after its 5% report (2026-10-17).
     "840928963-014": {"name": "CenturyLink, Inc. Defined Benefit Master Trust", "layout": "nt_held_regions",
                       "start_heading": r"^uAssets\s+held\s+for\s+Investment\s+Purposes$"},
+    # Olin Pension Plans Master Retirement Trust 2025: the Northern Trust held
+    # schedule, pp.3-21, drawn in a font whose characters come through as
+    # U+F020-U+F0FF (_decode_pua_f0), "CUSIP : x" inline, no grand total. All 9
+    # categories tie; Partnership/Joint Venture Interests $335,469,532 = cert JV
+    # (2026-12-12).
+    "061230425-151": {"name": "Olin Pension Plans Master Retirement Trust", "layout": "nt_held_regions",
+                      "start_heading": r"^5500\s+Account\s+number\s+OLNMRT$", "no_grand_total": True},
     # Steelworkers Pension Trust: the Northern Trust held schedule attached to
     # the p.30 Schedule I reconciliation (2026-10-17).
     "236648508-499": {"name": "Steelworkers Pension Trust", "layout": "nt_held_regions",
@@ -3690,7 +3697,7 @@ def _nhr_text_raw(page) -> str:
     that the default tolerance glues them ("SecurityDescription/AssetID", BJC);
     when the column header is lost that way, read again with a tighter one,
     then from content-stream runs (HCSC's interleaved words)."""
-    text = _upright_text(page)
+    text = _decode_pua_f0(_upright_text(page))
     if not _NHR_COLUMNS_RE.search(text):
         tight = page.extract_text(x_tolerance=1.5) or ""
         if _NHR_COLUMNS_RE.search(tight):
@@ -3729,6 +3736,20 @@ def _page_text(page, layout: str, x_tolerance: float = 3) -> str:
                   "typed_column_totals"):
         page = _drop_overlapping_spaces(page)
     return _upright_text(page, x_tolerance)
+
+
+_PUA_F0_MAP = {c: c - 0xF000 for c in range(0xF020, 0xF100)}
+
+
+def _decode_pua_f0(text: str) -> str:
+    """Olin's Northern Trust report (2026-12-12) draws every character in a
+    symbol-encoded font whose glyphs come through as U+F020-U+F0FF; the real
+    character is the low byte. Only a page drawn mostly in that range is
+    turned back, so a stray bullet glyph on another filing is left as is."""
+    pua = sum(1 for ch in text if 0xF020 <= ord(ch) <= 0xF0FF)
+    if pua * 2 <= len(text.replace(" ", "").replace(chr(10), "")):
+        return text
+    return text.translate(_PUA_F0_MAP)
 
 
 def _header_re(layout: str):
