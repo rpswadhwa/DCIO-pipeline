@@ -19,5 +19,6 @@ def test_new_ships_cits():
 
 
 def test_only_new_ships_bny_h30t_has_row_types():
-    assert [k for k, o in sp.PLAN_PARSERS.items()
-            if o.get("layout") == "bny_h30t" and o.get("row_asset_types")] == ["273776787-100"]
+    # NRECA added its own plan-scoped row types 2026-12-12.
+    assert sorted(k for k, o in sp.PLAN_PARSERS.items()
+                  if o.get("layout") == "bny_h30t" and o.get("row_asset_types")) == ["273776787-100", "530116145-333"]

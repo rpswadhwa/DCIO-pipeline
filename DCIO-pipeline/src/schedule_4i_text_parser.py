@@ -1704,8 +1704,18 @@ PLAN_PARSERS = {
     "130872805-213": {"name": "International Paper Co Retirement Plan Pension Account", "layout": "bny_h30t",
                       "start_heading": r"^(?:THE\s+)?International\s+Paper\s+Co\s+Retirement\s+Plan\s+Pension\s+Account\b"},
     # NRECA Retirement Security Plan: the whole composite, pp.27-342 (2026-10-16).
+    # (2026-12-12) NRECA 2025: the printed common-stock cost subtotal is $249,000 above
+    # its own 2,535 holding lines (and their account lines); value ties to the cent.
     "530116145-333": {"name": "NRECA Retirement Security Plan", "layout": "bny_h30t",
-                      "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
+                      "start_heading": r"^INTEREST\s+BEARING\s+CASH$",
+                      "cost_tolerance": 249_001.0,
+                      # Printed under REGISTERED INVESTMENT COMPANY but three are CITs and one
+                      # an LP: certified CIT $4,981.95M and JV $3,045.0M tie only with these.
+                      "row_asset_types": [
+                          (r"^ARROWSTREET\s+GLOBAL\s+EQUITY\s+ACWI\s+CIT\b", "Common/Collective Trust Fund"),
+                          (r"^CG\s+INTL\s+ALL\s+CNTRY\s+EQ\s+TRST\b", "Common/Collective Trust Fund"),
+                          (r"^RUSSELL\s+SMALL\s+CAP\s+\(R\)\s+INDEX\s+NL\s+SF\b", "Common/Collective Trust Fund"),
+                          (r"^LSV\s+INTL\s+VALUE\s+EQUITY\s+FUND\s+LP\b", "Partnership Interest")]},
     # DuPont Pension Trust: the whole composite, pp.2-174, printed rotated 90° on
     # upright pages (read through _upright_text) (2026-10-16).
     "516012443-001": {"name": "DuPont Pension Trust", "layout": "bny_h30t",
@@ -3449,13 +3459,15 @@ def _jpm_body(text: str) -> List[str]:
 
 
 def _h30t_body(text: str) -> List[str]:
-    """bny_h30t lines below the column header (holdings or summary page)."""
+    """bny_h30t lines below the column header (holdings or summary page). The
+    bare page number is dropped: read as a description it closed a holding whose
+    per-account lines carry over to the next page (NRECA 2025, 2026-12-12)."""
     lines = [l.strip() for l in text.splitlines()]
     start = next((i + 1 for i, l in enumerate(lines)
                   if _H30T_COLUMNS_RE.match(l) or _H30T_SUMMARY_RE.match(l)), len(lines))
     if start < len(lines) and _H30T_RULE_RE.match(lines[start]):
         start += 1
-    return [l for l in lines[start:] if l]
+    return [l for l in lines[start:] if l and not l.isdigit()]
 
 
 def _ctl_body(text: str) -> List[str]:
@@ -4368,7 +4380,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
     if layout == "jpm_fd406":
         return _parse_jpm_fd406(pdf_path, page_nums)
     if layout == "bny_h30t":
-        return _parse_bny_h30t(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"))
+        return _parse_bny_h30t(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"),
+                               PLAN_PARSERS.get(plan_id, {}).get("cost_tolerance", 1.0))
     if layout == "flat_cost_value":
         return _parse_flat_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("untyped_as", ""),
                                       PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"),
@@ -5097,13 +5110,16 @@ def _parse_jpm_fd406(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
-def _parse_bny_h30t(pdf_path: str, page_nums: List[int], row_asset_types=None) -> Optional[Dict]:
+def _parse_bny_h30t(pdf_path: str, page_nums: List[int], row_asset_types=None,
+                    cost_tolerance: float = 1.0) -> Optional[Dict]:
     """parse_schedule_4i_pages for the bny_h30t layout. The pages must start
     at the first section heading so every section opens in range.
     row_asset_types (optional, plan registry): [(pattern, asset_type)] matched on
     the holding's description; the first match retypes that row only. Section
     totals are unchanged (New Ships: a JPMCB commingled fund printed under
-    partnerships is a CIT, 2026-12-12)."""
+    partnerships is a CIT, 2026-12-12). cost_tolerance (plan registry) widens the
+    section cost check only, for a filing whose printed cost subtotal is off its
+    own lines (NRECA 2025); value stays to the cent."""
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -5248,7 +5264,8 @@ def _parse_bny_h30t(pdf_path: str, page_nums: List[int], row_asset_types=None) -
             section["reconciled"] = None if section["rows"] else True
         else:
             # Printed to the cent, so only float drift is tolerated.
-            section["reconciled"] = abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= 1.0
+            section["reconciled"] = (abs(section["value_diff"]) <= 1.0
+                                     and abs(section["cost_diff"]) <= cost_tolerance)
     grand_reconciled = None
     if grand_total:
         grand_reconciled = abs(sum(s["value"] for s in sections) - grand_total[-1]) <= 1.0
