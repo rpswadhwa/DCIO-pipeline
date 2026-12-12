@@ -1339,6 +1339,13 @@ PLAN_PARSERS = {
     # Construction Laborers Pension Trust for Southern California: p.32, every
     # section and the grand total tie; limited partnerships $1,009,067,041 =
     # cert JV (2026-10-17).
+    # PACE Industry Union-Management Pension Fund 2025: one page (p.23), three "Heading:"
+    # sections with split digits; every section and the grand total tie. CIT 1,429.9 and
+    # commingled 1,224.1 = cert; LP 294.9 vs cert JV 294.2 (2026-12-12).
+    "116166763-001": {"name": "PACE Industry Union-Management Pension Fund", "layout": "typed_maturity_rate",
+                      "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
+                      "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
+                      "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
     "436159056-001": {"name": "Construction Laborers Pension Trust Fund", "layout": "typed_maturity_rate",
                       "start_heading": r"^CONSTRUCTION\s+LABORERS\s+PENSION\s+TRUST$"},
     # Western States Carpenters Pension Trust: pp.36-38 (a copy repeats at pp.63-65);
