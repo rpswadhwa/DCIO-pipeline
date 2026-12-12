@@ -344,19 +344,19 @@ def stamp_family_ids(glue_db: str, target_table: str, ack_ids: Optional[List[str
 def apply_firm_splits(glue_db: str, target_table: str, ack_ids: Optional[List[str]] = None) -> None:
     """(2026-12-11) Relabel rows whose fund name belongs to a FIRM_SPLITS firm but
     that carry another manager or provider_id (whatever pass set it). Idempotent;
-    runs after every other manager pass."""
+    runs after every other manager pass. Athena UPDATE takes no table alias."""
     ids = ""
     if ack_ids:
-        ids = " AND t.ack_id IN (" + ", ".join(_q(a) for a in ack_ids) + ")"
-    key = "trim(regexp_replace(upper(coalesce(t.raw_entity_name, '')), '[^A-Z0-9]+', ' '))"
+        ids = " AND ack_id IN (" + ", ".join(_q(a) for a in ack_ids) + ")"
+    key = "trim(regexp_replace(upper(coalesce(raw_entity_name, '')), '[^A-Z0-9]+', ' '))"
     for rx, mgr, pid in FIRM_SPLITS:
         _exec(f"""
-            UPDATE {glue_db}.{target_table} t
+            UPDATE {glue_db}.{target_table}
             SET matched_manager_name = {_q(mgr)}, provider_id = {_q(pid)},
                 manager_match_confidence = 'MEDIUM', manager_match_method = '{METHOD_SPLIT}'
             WHERE regexp_like({key}, {_q(rx)})
-              AND (coalesce(t.matched_manager_name, '') <> {_q(mgr)}
-                   OR coalesce(CAST(t.provider_id AS varchar), '') <> {_q(pid)}){ids}""", glue_db)
+              AND (coalesce(matched_manager_name, '') <> {_q(mgr)}
+                   OR coalesce(CAST(provider_id AS varchar), '') <> {_q(pid)}){ids}""", glue_db)
     logger.info("Firm splits applied for %s acks", "all" if ack_ids is None else len(ack_ids))
 
 

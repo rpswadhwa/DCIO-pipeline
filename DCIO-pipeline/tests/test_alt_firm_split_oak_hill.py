@@ -35,7 +35,7 @@ def test_sql_update_per_split(monkeypatch):
     sqls = []
     monkeypatch.setattr(fz, "_exec", lambda sql, db: sqls.append(sql))
     fz.apply_firm_splits("default", "plan_alternatives_history", ["A1"])
-    assert len(sqls) == 2 and all("regexp_like" in s and "t.ack_id IN ('A1')" in s for s in sqls)
+    assert len(sqls) == 2 and all("regexp_like" in s and "ack_id IN ('A1')" in s and "t.ack_id" not in s and "_history t" not in s for s in sqls)
     assert f"matched_manager_name = '{OHA}'" in sqls[0]
 
 
