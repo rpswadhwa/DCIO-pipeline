@@ -990,6 +990,34 @@ PLAN_PARSERS = {
                           (r"Partnership Units", "Partnership Interest")],
                       "row_asset_types": [
                           (r"^ACADIAN INTERNATIONAL SMALL CAP FUND$", "103-12 Investment Entity")]},
+    # Enbridge Employee Services, Inc. Employees' Pension Plan (2026-12-12): pp.21-30 in
+    # thousands, each row typed by its label; two unheaded parts, the plan ("Plan Assets"
+    # $1,083,836K) and its 401(h) account ($71,119K), no grand line. Private equity, private
+    # debt, infrastructure and real estate funds $356.9M + $23.4M = $380.3M, its certified JV.
+    # "Global Equity Fund" / "Government Bond Index Fund" are the commingled index funds
+    # (certified CIT); CC&L Q Emerging Markets Equity Fund LP is a long-only equity LP
+    # printed with them and stays with them. pp.82-91 repeat the schedule.
+    "760697621-002": {"name": "Enbridge Employee Services, Inc. Employees' Pension Plan",
+                      "layout": "type_label_totals",
+                      "start_heading": r"^ENBRIDGE\s+EMPLOYEE\s+SERVICES,\s+INC\.\s+EMPLOYEES'\s+PENSION\s+PLAN$",
+                      "columns_re": r"^a\.\s+b\.\s+Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+"
+                                    r"interest,\s+par\s+or\s+maturity\s+value\s+d\.\s+Cost\s+Value$",
+                      "skip": r"^ENBRIDGE\s+EMPLOYEE\s+SERVICES\b|^EIN:\s+76-0697621\b|^FORM\s+5500,\s+SCHEDULE\s+H\b"
+                              r"|^SCHEDULE\s+OF\s+ASSETS\s+\(HELD\b|^DECEMBER\s+31,\s+\d{4}$|^\d{1,3}$"
+                              r"|^\(thousands\s+of\s+dollars\)$",
+                      "section_totals": r"Plan\s+Assets|401\(h\)\s+Account\s+Assets",
+                      "last_total": r"^401\(h\)\s+Account\s+Assets\b",
+                      "amount_scale": 1000, "total_tolerance": 3,
+                      "row_labels": [
+                          (r"Real Estate Fund", "Real Estate"),
+                          (r"Private Equity Fund", "Partnership Interest"),
+                          (r"Private Debt Fund", "Partnership Interest"),
+                          (r"Infrastructure Fund", "Partnership Interest"),
+                          (r"Global Equity Fund", "Common/Collective Trust Fund"),
+                          (r"Government Bond Index Fund", "Common/Collective Trust Fund"),
+                          (r"Corporate Bond Index Funds", "Bond"),
+                          (r"Short-Term Investment", "Short-Term Investment Fund")],
+                      "row_asset_types": [(r"^ALLSPRING\s+LONG\s+CR\s+CIT$", "Common/Collective Trust Fund")]},
     "221852179-002": {"name": "ManTech International 401(k) Plan",
                       "layout": "type_phrase_xx",
                       "start_heading": r"^Schedule H, line 4i-Schedule of Assets \(Held at End of Year\)$",
@@ -3960,13 +3988,18 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         with pdfplumber.open(pdf_path) as pdf:
             for page_num, page in enumerate(pdf.pages, start=1):
                 text = page.extract_text() or ""
+                # Enbridge 2026-12-12: its own column header; the run ends on its last part's total.
+                tlt = next((o for o in PLAN_PARSERS.values() if o.get("layout") == layout
+                            and o.get("start_heading") == start_heading), {})
+                cols = re.compile(tlt["columns_re"], re.M | re.I) if tlt.get("columns_re") else _TLT_COLUMNS_RE
                 if start is None:
-                    if re.search(start_heading, text, re.M) and _TLT_COLUMNS_RE.search(text):
+                    if re.search(start_heading, text, re.M) and cols.search(text):
                         start = page_num
                     else:
                         continue
                 run.append(page_num)
-                if _TLT_GRAND_RE.search(text):
+                if _TLT_GRAND_RE.search(text) or (
+                        tlt.get("last_total") and re.search(tlt["last_total"], text, re.M)):
                     return run
                 if len(run) >= 60:
                     return []
@@ -9558,7 +9591,7 @@ _TLT_COLUMNS_RE = re.compile(r"maturity value\s+Cost\s+Current value$", re.M | r
 _TLT_UNITS_RE = re.compile(r"^\(in 000'?s\)(?:\s+\(in 000'?s\))*$", re.I)
 _TLT_GRAND_RE = re.compile(r"^TOTAL PLAN INVESTMENTS\b.*?\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M | re.I)
 _TLT_TOTAL_RE = re.compile(r"^(.*?)\s*\$\s*([\d,]+|—|-)\s+\$\s*([\d,]+)$")
-_TLT_AMOUNTS = r"\s+\$?\s*([\d,]+|—|-)\s+\$?\s*([\d,]+)$"
+_TLT_AMOUNTS = r"\s+\$?\s*([\d,]+|—|-)\s+\$?\s*([\d,]+|—|-)$"
 
 
 def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
@@ -9570,6 +9603,16 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
     scale = options.get("amount_scale", 1)
     tolerance = options.get("total_tolerance", 1)
     start_heading = options.get("start_heading", "")
+    # Enbridge 2026-12-12 (all optional): columns_re = the plan's column header, cut from
+    # every page that prints it; skip = lines to drop (title block, page numbers);
+    # section_totals = label of a "$"-less part total ("Plan Assets <cost> <value>"), a part
+    # opening unheaded at its first row; last_total = the last part's label, after which
+    # the parts' totals sum to the grand total (no grand line is printed).
+    cols_re = re.compile(options["columns_re"], re.I) if options.get("columns_re") else _TLT_COLUMNS_RE
+    skip_re = re.compile(options["skip"], re.I) if options.get("skip") else None
+    part_re = re.compile(r"^(" + options["section_totals"] + r")\s+([\d,]+|—|-)\s+([\d,]+)$") \
+        if options.get("section_totals") else None
+    last_re = re.compile(options["last_total"]) if options.get("last_total") else None
     row_re = re.compile(r"^(\*\s*)?(.*?)\s*(" + "|".join(f"(?:{pat})" for pat, _ in labels) + ")" + _TLT_AMOUNTS) \
         if labels else None
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -9582,14 +9625,16 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
         bodies = {}
         for i, page_num in enumerate(page_nums):
             lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            head = next((j for j, l in enumerate(lines) if cols_re.search(l)), None)
             if i == 0:
                 if not any(re.search(start_heading, l) for l in lines):
                     return None
-                head = next((j for j, l in enumerate(lines) if _TLT_COLUMNS_RE.search(l)), None)
                 if head is None:
                     return None
+            if head is not None and (i == 0 or options.get("columns_re")):
                 lines = lines[head + 1:]
-            bodies[page_num] = [l for l in lines if l and not _TLT_UNITS_RE.match(l)]
+            bodies[page_num] = [l for l in lines if l and not _TLT_UNITS_RE.match(l)
+                                and not (skip_re and skip_re.match(l))]
 
     def num(x):
         return 0.0 if x in ("—", "-") else float(x.replace(",", ""))
@@ -9605,7 +9650,11 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
             if grand:
                 grand_total = [num(grand.group(1)) * scale, num(grand.group(2)) * scale]
                 continue
-            row = row_re.match(line) if current is not None else None
+            row = row_re.match(line) if current is not None or part_re else None
+            if row and current is None:
+                current = {"heading": "", "asset_type": "", "partial": False, "rows": 0, "cost": 0.0,
+                           "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None,
+                           "reconciled": None}
             if row:
                 name = " ".join(pending + [row.group(2)]).strip()
                 pending = []
@@ -9637,7 +9686,7 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
                     "row_id": len(mapped_rows) + 1,
                 })
                 continue
-            total = _TLT_TOTAL_RE.match(line)
+            total = _TLT_TOTAL_RE.match(line) or (part_re.match(line) if part_re else None)
             if total and current is not None and not pending:
                 cost, value = num(total.group(2)), num(total.group(3))
                 current["subtotal"] = [cost * scale, value * scale]
@@ -9647,8 +9696,12 @@ def _parse_type_label_totals(pdf_path: str, page_nums: List[int], options: Optio
                     and abs(current["cost"] - cost) <= tolerance
                 for key in ("cost", "value"):
                     current[key] *= scale
+                if part_re and not current["heading"]:
+                    current["heading"] = total.group(1)
                 sections.append(current)
                 current = None
+                if last_re and last_re.match(total.group(1)):
+                    grand_total = [sum(x["subtotal"][0] for x in sections), sum(x["subtotal"][1] for x in sections)]
                 continue
             if not re.search(r"\d\s*$|\$", line):
                 if current is None:
