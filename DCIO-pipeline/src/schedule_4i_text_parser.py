@@ -1164,7 +1164,10 @@ PLAN_PARSERS = {
                       "untyped_as": "Partnership Interest"},
     # UFCW Consolidated Pension Fund: pp.58-67, every section ties (2026-10-16).
     "586101602-001": {"name": "UFCW Consolidated Pension Fund", "layout": "typed_maturity_rate",
-                      "start_heading": r"^UFCW\s+CONSOLIDATED\s+PENSION\s+FUND$"},
+                      "start_heading": r"^UFCW\s+CONSOLIDATED\s+PENSION\s+FUND$",
+                      # 2026-12-12: 2025 print (pp.58-67) puts a comma after "lessor".
+                      "columns_re": r"^\(a\)\s+Identity\s+of\s+issuer,\s+borrower,\s+lessor,?\s+or\s+similar\s+party\s+"
+                                    r"Description\s+Maturity\s+Date\s+Rate\s+of\s+Interest\b.*\bCurrent\s+Value$"},
     # Teamsters Local 639 - Employers Pension Trust Fund: pp.29-37, every
     # section and the grand total tie; limited partnerships $527,434,694 =
     # cert JV (2026-10-17).
@@ -2245,6 +2248,8 @@ PLAN_PARSERS = {
     # interests $475,157,432 = cert JV (2026-10-17).
     "160538020-002": {"name": "M&T Bank Corporation Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Ein\s+16-0538020\s+Plan\s+002$",
+                      # 2026-12-12: 2025 print's header ("Maturity" on the line above).
+                      "columns_re": r"^Description\s+Date\s+Shares/Par\s+Value\s+Cost\s+Current\s+Value$",
                       "heading_asset_types": [(r"^Limited\s+partner\s+and\s+member\s+interests$", "Partnership Interest"),
                                               (r"^Common\s+and\s+Collective\s+Funds$", "Common/Collective Trust Fund"),
                                               (r"^Exchange-traded\s+funds$", "ETF"),

@@ -24,7 +24,9 @@ def test_other_typed_maturity_rate_plans_unchanged():
     others = [o for pid, o in sp.PLAN_PARSERS.items()
               if o.get("layout") == "typed_maturity_rate"
               and pid not in ("131764242-001", "956027308-002",  # DGA 2025 header (2026-12-12)
-                              "360698440-300")]  # Abbott-AbbVie 2025 first-page header (2026-12-12)
+                              "360698440-300",  # Abbott-AbbVie 2025 first-page header (2026-12-12)
+                              "586101602-001",  # UFCW 2025 header comma (2026-12-12)
+                              "160538020-002")]  # M&T 2025 header (2026-12-12)
     assert others and not any(o.get("columns_re") or o.get("x_tolerance") for o in others)
 
 
