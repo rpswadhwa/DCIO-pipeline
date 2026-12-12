@@ -2497,6 +2497,10 @@ PLAN_PARSERS = {
     # Textron Inc. Master Trust: the whole schedule from its first section (2026-10-16).
     "133380685-001": {"name": "Textron Inc. Master Trust", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
+    # Cargill Master Pension Trust 2025: State Street's M1102E report, pp.12-132, spaces
+    # print as "\x03"; ties to $2,550,834,320.14, JV $296.3M = cert (2026-12-12).
+    "410177680-009": {"name": "Cargill, Incorporated & Associated Companies Master Pension Trust",
+                      "layout": "soi_revalued_cost", "start_heading": r"^INTEREST-BEARING\s+CASH$"},
     # PG&E Corporation Retirement Master Trust: State Street's M1102E report,
     # pp.2-183; its spaces print as "\x03" (2026-10-17).
     "946222282-002": {"name": "PG&E Corporation Retirement Master Trust", "layout": "soi_revalued_cost",
