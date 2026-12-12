@@ -1251,6 +1251,27 @@ PLAN_PARSERS = {
     # though printed "MUTUAL FUND"; securities with "LP" in the issuer stay bonds/loans;
     # "SELF MANAGED FUND OHIO EDISON" ($1.74B, cost 0) is not a private fund; the
     # insurance contracts are general-account contracts.
+    "860053220-335": {"name": "Salt River Project Employees' Retirement Plan", "layout": "flat_cost_value",
+                      "start_heading": r"^Salt\s+River\s+Project\s+Employees'\s+Retirement\s+Plan$",
+                      # Page numbers print alone under the list (2026-12-12).
+                      "skip": r"^\d{1,3}$",
+                      # Each row ends "<type label> <units> <cost> <value>"; the units read as par.
+                      # PDF-checked 2026-12-12: "Funds - Common Stock" holds CF/MFB collective
+                      # trusts and three MFO mutual funds (GQG, DFA, PRIMECAP); "Hedge Equity" is
+                      # four offshore hedge funds; "Real Estate" is PRISA, Principal USPSA, Trumbull.
+                      "row_asset_types": [
+                          (r"^MFO\s.*\sFunds\s-\sCommon\s+Stock$", "Mutual Fund"),
+                          (r"\sFunds\s-\s(?:Common\s+Stock|Short\s+Term\s+Investment)$", "Common/Collective Trust Fund"),
+                          (r"\sHedge\s+Equity$", "Hedge Fund"),
+                          (r"\sReal\s+Estate$", "Real Estate"),
+                          (r"\sFixed\s+Income\s+(?:Derivatives\s+-\s+)?Futures$", "Derivative"),
+                          (r"\s(?:Corporate\s+Bonds|Government\s+Bonds|Government\s+Agencies"
+                           r"|Asset\s+Backed\s+Securities)$", "Bond"),
+                          (r"\sCommon\s+Stock$", "Common Stock"),
+                      ],
+                      "label_cut": r"\s(?:Funds\s-\s(?:Common\s+Stock|Short\s+Term\s+Investment)|Hedge\s+Equity"
+                                   r"|Real\s+Estate|Fixed\s+Income\s+(?:Derivatives\s+-\s+)?Futures|Corporate\s+Bonds"
+                                   r"|Government\s+Bonds|Government\s+Agencies|Asset\s+Backed\s+Securities|Common\s+Stock)$"},
     "901131832-002": {"name": "Roche U.S. Retirement Plans Master Trust", "layout": "flat_cost_value",
                       "start_heading": r"^Roche\s+U\.S\.\s+Retirement\s+Plans\s+Master\s+Trust$",
                       "bare_grand": True, "grand_re": r"^\$\s*[\d,]+\s+\$\s*[\d,]+$",
@@ -2671,6 +2692,8 @@ _H30T_ASSET_TYPES = [
     (r"employer\s+securities", "Employer Stock"),
 ]
 # Also Koch's "a) b) Name c) Description d) Cost e) Current Value" (2026-10-16).
+_SRP_HEADER = (r"|^\(a\)\s+\(b\)\s+Identity\s+of\s+issue,\s+borrower,\s+lesssor\s+or\s+similar\s+party\s+"
+               r"maturity\s+value\s+Units\s+\(d\)Cost\s+\(e\)Current\s+Value$")
 _FCV_HEADER_RE = re.compile(r"^Security\s+Name,\s+Maturity\s+Date,\s+and\s+Rate\s+Cost\s+Fair\s+Value$"
                             r"|^a\)\s+b\)\s+Name\s+c\)\s+Description\s+d\)\s+Cost\s+e\)\s+Current\s+Value$"
                             # Nationwide Defined Benefit Master Trust's Attachment A (2026-10-16).
@@ -2692,18 +2715,22 @@ _FCV_HEADER_RE = re.compile(r"^Security\s+Name,\s+Maturity\s+Date,\s+and\s+Rate\
                             # Roche U.S. Retirement Plans Master Trust 2025 (2026-12-12).
                             r"|^IDENTITY\s+OF\s+ISSUER\s+AND\s+DESCRIPTION\s+OF\s+INVESTMENT\s+COST\s+CURRENT\s+VALUE$"
                             # Jones Day Defined Benefit Master Trust 2025 (2026-12-12).
-                            r"|^CUSIP\s+IDENTITY\s+OF\s+ISSUE,\s+BORROWER,\s+LESSOR\s+OR\s+SIMILAR\s+PARTY\s+COST\s+CURRENT\s+VALUE$",
+                            r"|^CUSIP\s+IDENTITY\s+OF\s+ISSUE,\s+BORROWER,\s+LESSOR\s+OR\s+SIMILAR\s+PARTY\s+COST\s+CURRENT\s+VALUE$"
+                            # Salt River Project Employees' Retirement Plan 2025, "lesssor" as printed (2026-12-12).
+                            + _SRP_HEADER,
                             re.M)
 # Headers whose rows print "<shares/par> <cost> <value>".
 _FCV_PAR_HEADER_RE = re.compile(r"^Security\s+Description\s+1\s+.*\bShares/Par\s+Base\s+Cost\b"
-                                r"|^SECURITY\s+DESCRIPTION\s+INTEREST\s+MATURITY\s+PAR\s+VALUE/", re.M)
+                                r"|^SECURITY\s+DESCRIPTION\s+INTEREST\s+MATURITY\s+PAR\s+VALUE/" + _SRP_HEADER, re.M)
 _FCV_TOTAL_RE = re.compile(r"^Total\s+investments\b|^Total\s+assets\s+held\s+at\s+end\s+of\s+year\b"
                            # Twin City's bare "Total $ <cost> $ <value>" (2026-10-17).
                            r"|^Total\s+\$\s*\d[\d, ]*\s+\$\s*\d[\d, ]*$"
                            # ExxonMobil's unlabeled "<par> <cost> <value>" (2026-10-17).
                            r"|^\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+\s+\d{1,3}(?:,\d{3})+$"
                            # Boeing 2025 (2026-12-10).
-                           r"|^TOTAL\s+MASTER\s+TRUST\s+INVESTMENTS\b", re.I | re.M)
+                           r"|^TOTAL\s+MASTER\s+TRUST\s+INVESTMENTS\b"
+                           # Salt River Project 2025 (2026-12-12).
+                           r"|^SRP\s+Employees'\s+Retirement\s+Plan\s+Total\s+Investments\b", re.I | re.M)
 # Koch prints no total; its list ends at the page before the next schedule.
 _FCV_NEXT_SCHEDULE_RE = re.compile(r"Schedule\s+of\s+Assets\s+\(Acquired\s+and\s+Disposed", re.I)
 # Page number "- 27 -" and the party-in-interest legend.
@@ -4800,7 +4827,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                       PLAN_PARSERS.get(plan_id, {}).get("nil_cost", ""),
                                       PLAN_PARSERS.get(plan_id, {}).get("row_id", ""),
                                       PLAN_PARSERS.get(plan_id, {}).get("grand_value", ""),
-                                      PLAN_PARSERS.get(plan_id, {}).get("value_tolerance", 1.0))
+                                      PLAN_PARSERS.get(plan_id, {}).get("value_tolerance", 1.0),
+                                      PLAN_PARSERS.get(plan_id, {}).get("label_cut", ""))
     if layout == "cpa_total_lines":
         return _parse_cpa_total_lines(pdf_path, page_nums)
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -5701,7 +5729,7 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                            shs_split: bool = False, rate_column: bool = False,
                            amount_scale: int = 1, cost_tolerance: float = 1.0,
                            nil_cost: str = "", row_id: str = "", grand_value: str = "",
-                           value_tolerance: float = 1.0) -> Optional[Dict]:
+                           value_tolerance: float = 1.0, label_cut: str = "") -> Optional[Dict]:
     """parse_schedule_4i_pages for the flat_cost_value layout. The first page
     must carry the column header and the last the "Total investments" line.
     untyped_as (registry) types rows no name pattern matched, for a list whose
@@ -5725,7 +5753,10 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
     the start of a row whose group 1 is its identifier, cut from the name. grand_value
     (registry): pattern of the grand-total line whose group 1 is the value alone, no cost
     total printed (Jones Day 2025's "Per Above <value>", 2026-12-12). value_tolerance
-    (registry): dollars the value sum may miss the grand total by, default $1."""
+    (registry): dollars the value sum may miss the grand total by, default $1. label_cut
+    (registry): pattern of the printed type label ending each row's name, cut from the
+    description after the row is typed (Salt River Project 2025, 2026-12-12)."""
+    label_cut_re = re.compile(label_cut) if label_cut else None
     skip_re = re.compile(skip) if skip else None
     nil_cost_re = re.compile(r"(?<=\s)(?:" + nil_cost + r")(?=\s+-?[\d,.]+$)") if nil_cost else None
     row_id_re = re.compile(row_id) if row_id else None
@@ -5782,6 +5813,9 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 # "$ 4 5,323,636,889" for $45,323,636,889 (2026-12-10).
                 t = _trailing_nums(re.sub(r"(?<![\d,])(\d) (\d{1,2}(?:,\d{3})+)(?![\d,])", r"\1\2", clean),
                                    n_amounts) or t
+                # Salt River 2025's units column is blank on its total line (2026-12-12).
+                if not t and n_amounts == 3:
+                    t = _trailing_nums(clean, 2)
                 if t:
                     grand_total = t[1][-2:]
                 continue
@@ -5821,6 +5855,8 @@ def _parse_flat_cost_value(pdf_path: str, page_nums: List[int], untyped_as: str 
                 m = rate_m.group(2, 3) if rate_m.group(3) else None
             asset_type = next((label for pattern, label in list(row_types or []) + _FCV_ASSET_TYPES
                                if re.search(pattern, title)), untyped_as)
+            if label_cut_re:
+                title = label_cut_re.sub("", title).strip()
             mapped_rows.append({
                 "issuer_name": "",
                 "investment_description": title,
