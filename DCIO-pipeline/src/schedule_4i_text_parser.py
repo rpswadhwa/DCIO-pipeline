@@ -1135,14 +1135,17 @@ PLAN_PARSERS = {
                       "start_heading": r"^FirstEnergy\s+Corp\.\s+Master\s+Pension\s+Plan$", "row_rounding": True},
     # Elliott's two plans: one page each, cash plus shares of Elliott International
     # Limited, the offshore feeder into Elliott's hedge fund = cert JV (2026-10-16).
-    # The 2025 prints flag every character non-upright (2026-12-11).
+    # The 2025 prints flag every character non-upright (2026-12-11). "Wells Fargo Bank"
+    # is printed under Cash (the contribution account), not a fund (2026-12-11).
     "853352943-001": {"name": "Elliott Money Purchase Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Elliott\s+Money\s+Purchase\s+Pension\s+Plan$",
-                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")],
+                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund"),
+                                          (r"^\W*Wells\s+Fargo\s+Bank\b", "Cash")],
                       "upright_chars": True},
     "853352943-002": {"name": "Elliott Section 401(k) Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Elliott\s+Section\s+401\(k\)\s+Plan$",
-                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund")],
+                      "row_asset_types": [(r"\bElliott\s+International\s+Limited\b", "Hedge Fund"),
+                                          (r"^\W*Wells\s+Fargo\s+Bank\b", "Cash")],
                       "upright_chars": True},
     # Lone Pine Capital 401(k): p.19, values only; limited partnerships = cert JV.
     # A typed copy follows on p.20 (2026-10-16).
@@ -1641,8 +1644,12 @@ PLAN_PARSERS = {
                       "total_aliases": {"Interest-Bearing Cash - USD": "Non-Interest Bearing Cash - USD"}},
     "367324188-109": {"name": "Ford Motor Company Trust Fund Real Estate", "layout": "nt_held_regions",
                       "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$"},
+    # Ford Private Equity 2025: "Other Receivables/Payables: United States dollar" sit in
+    # untyped categories and are cash, not funds (PDF p.10, 2026-12-11).
     "367324188-108": {"name": "Ford Motor Company Trust Fund Private Equity", "layout": "nt_held_regions",
-                      "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$"},
+                      "start_heading": r"^Schedule\s+H,\s+line\s+4i\s+-\s+Schedule\s+of\s+Assets\s+\(Held\s+At\s+End\s+of\s+Year\)$",
+                      "row_asset_types": [(r"^(?:Other\s+(?:Receivables|Payables)|Pending\s+trade\s+(?:sales|purchases)):",
+                                           "Cash")]},
     # NFL Player Retirement Plan: the whole schedule from its first section, pp.26-63;
     # plan year ends 3/31 (2026-10-16).
     "136043636-001": {"name": "Bert Bell/Pete Rozelle NFL Player Retirement Plan", "layout": "soi_revalued_cost",
@@ -4248,7 +4255,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_nt_held_regions(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("hedge_fund_rows"),
                                       PLAN_PARSERS.get(plan_id, {}).get("no_grand_total", False),
                                       PLAN_PARSERS.get(plan_id, {}).get("missing_page_totals"),
-                                      PLAN_PARSERS.get(plan_id, {}).get("total_aliases"))
+                                      PLAN_PARSERS.get(plan_id, {}).get("total_aliases"),
+                                      PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"))
     if layout == "titled_appendix":
         return _parse_titled_appendix(pdf_path, page_nums)
     if layout == "typed_description":
@@ -5827,7 +5835,8 @@ def _nhr_body(text: str) -> List[str]:
 
 def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
                            hedge_fund_rows: Optional[str] = None, no_grand_total: bool = False,
-                           missing_page_totals=None, total_aliases=None) -> Optional[Dict]:
+                           missing_page_totals=None, total_aliases=None,
+                           row_asset_types=None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the nt_held_regions layout. The last page
     must carry the unnamed grand "Total" line.
     hedge_fund_rows: rows in an untyped category whose name matches are typed
@@ -5839,7 +5848,9 @@ def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
     the category's and the grand checks, with no rows (TCCC, 2026-10-17).
     total_aliases: {printed total name: another heading it also closes}, for a filing whose
     category total misnames its heading (Ford Hedge Funds heads "Non-Interest
-    Bearing Cash - USD" and totals "Interest-Bearing Cash - USD", 2026-12-11)."""
+    Bearing Cash - USD" and totals "Interest-Bearing Cash - USD", 2026-12-11).
+    row_asset_types: [(pattern, type)] for rows in an untyped category, checked first
+    (Ford Private Equity's "Other Payables: United States dollar", 2026-12-11)."""
     aliases = {k.lower(): v.lower() for k, v in (total_aliases or {}).items()}
     missing = {k.lower(): v for k, v in (missing_page_totals or {}).items()}
     hedge_re = re.compile(hedge_fund_rows, re.I) if hedge_fund_rows else None
@@ -5931,7 +5942,8 @@ def _parse_nt_held_regions(pdf_path: str, page_nums: List[int],
                 continue
             # Private funds carry their own category here, so a name never makes one
             # unless the registry names the plan's hedge fund managers.
-            asset_type = current["asset_type"] or (
+            asset_type = current["asset_type"] or next(
+                (label for pattern, label in (row_asset_types or []) if re.search(pattern, title, re.I)), "") or (
                 "Hedge Fund" if hedge_re and hedge_re.search(title) else next(
                     (label for pattern, label in _FCV_ASSET_TYPES if re.search(pattern, title)
                      and label not in ("Partnership Interest", "Hedge Fund")), ""))
