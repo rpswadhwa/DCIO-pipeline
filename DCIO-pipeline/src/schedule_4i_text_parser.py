@@ -1379,7 +1379,12 @@ PLAN_PARSERS = {
                           (r"corporate\s+stocks\s+-\s+common", "Common Stock"),
                           (r"commingled\s+funds", "Common/Collective Trust Fund"),
                           (r"^private\s+equity$", "Partnership Interest"),
-                          (r"^real\s+estate$", "Real Estate")]},
+                          (r"^real\s+estate$", "Real Estate")],
+                      # 2025 (2026-12-12): "Other Securities" lists swaps as "VAR SWP ... R 5.25
+                      # 500028474" (a contract id, not an amount) over "SEDOL: <id> 300,000 — —":
+                      # no cost, no value. Both lines are dropped; the section still ties.
+                      "skip_lines": r"^VAR\s+SWP\s.*\s\d+(?:\.\d+)?\s+\d{6,}$"
+                                    r"|^SEDOL:\s+\S+\s+[\d,]+\s+\u2014\s+\u2014$"},
     # UC Health Retirement Plan: p.23 of the 2025 filing (State Street-certified).
     # "Mutual funds:" $84,522,826 = cert MF (the filer counts its ETFs there);
     # "Alternative investments:" $163,293,773 = cert JV. Amounts split after the
