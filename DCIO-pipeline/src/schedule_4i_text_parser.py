@@ -1346,6 +1346,15 @@ PLAN_PARSERS = {
                       "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
                       "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
                       "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
+    # UFCW Local 1262 and Employers Pension Fund 2025: pp.25-35, "Heading:" sections that
+    # wrap and carry over as "(continued):"; all sections and the grand total tie
+    # ($1,057,888,041). CIT 203.8 and 103-12 47.7 = cert; LP 336.4 vs cert JV 292.5 + other 45.4
+    # (2026-12-12).
+    "226074414-001": {"name": "UFCW Local 1262 and Employers Pension Fund", "layout": "typed_maturity_rate",
+                      "start_heading": r"^UFCW\s+Local\s+1262\s+and$",
+                      "columns_re": r"^Lessor\s+or\s+Similar\s+Party\s+Type\s+Date\s+Interest\s+Shares\s+Cost\s+Value$",
+                      "colon_headings": True,
+                      "heading_asset_types": [(r"^Corporate\s+obligations$", "Bond")]},
     "436159056-001": {"name": "Construction Laborers Pension Trust Fund", "layout": "typed_maturity_rate",
                       "start_heading": r"^CONSTRUCTION\s+LABORERS\s+PENSION\s+TRUST$"},
     # Western States Carpenters Pension Trust: pp.36-38 (a copy repeats at pp.63-65);
