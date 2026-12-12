@@ -1720,8 +1720,18 @@ PLAN_PARSERS = {
                       "start_heading": r"^HHPK\s+HARTFORD\s+PENSION\s+INCL\s+HHPA\s+PAGE:\s+1$"},
     # Deseret Mutual Master Retirement Plan: pp.25-97, printed again pp.118-190;
     # limited partnerships = cert JV (2026-10-16).
+    # 2025 (ack 20261012110127NAL0004108434001, pp.23-74, again pp.95-146): "(c)"
+    # moved off the column header and cost/value became (d)/(e); digits print split
+    # ("4 ,056,676"); each category closes "<CATEGORY>: [- -] <par> <cost> <value>".
+    # Limited partnerships $2,391,631,074 = cert JV (2026-12-12). columns_re takes
+    # both years' headers.
     "870440163-001": {"name": "Deseret Mutual Master Retirement Plan", "layout": "colon_headings",
-                      "start_heading": r"^DESERET\s+MUTUAL\s+MASTER\s+RETIREMENT\s+PLAN$", "row_rounding": True},
+                      "start_heading": r"^DESERET\s+MUTUAL\s+MASTER\s+RETIREMENT\s+PLAN$", "row_rounding": True,
+                      "columns_re": r"^\(a\)\s+\(b\)\s+Identity\s+of\s+Issuer,\s+Borrower,\s+Lessor,\s+or\s+Similar"
+                                    r"\s+Party\s+(?:\(c\)\s+)?Coupon\s+Rate\s+(?:\(d\)\s+)?Maturity\s+Date\s+"
+                                    r"(?:\(e\)\s+)?Par\s+or\s+Shares\s+\([df]\)\s+Cost\s+\([eg]\)\s+Current\s+Value$",
+                      "word_lines": True, "heading_subtotals": True,
+                      "skip_lines": r"^-\s*(?:\(cid:\d+\))+\s*-$"},
     # Producer-Writers Guild of America Pension Plan: pp.20-43, text in PUA
     # glyphs; partnership/JV interests = cert JV. Its partnership rows sum $2
     # under their printed cost subtotal (2026-10-16).
@@ -2790,6 +2800,8 @@ _CH_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Identity\s+of\s+Issuer,\s+Borrowe
 _CH_END_RE = re.compile(r"^\(Concluded\)$", re.M)
 _CH_FOOTER_RE = re.compile(r"^\((?:Continued|Concluded)\)$|^-\s*\d+\s*-$")
 _CH_HEADING_RE = re.compile(r"^[A-Z0-9][A-Z0-9 .,&/'-]*:$")
+# heading_subtotals plans: "<CATEGORY>: [- -] <par> <cost> <value>" (Deseret 2025, 2026-12-12).
+_CH_NAMED_SUBTOTAL_RE = re.compile(r"^([A-Z0-9][A-Z0-9 .,&/'-]*):\s+(?:-\s+-\s+)?(\S+\s+\S+\s+\S+)$")
 _CH_RATE_RE = re.compile(r"^(?:\d*\.\d+|-)$")
 _CH_MATURITY_RE = re.compile(r"^(?:\d{1,2}/\d{1,2}/\d{4}|-)$")
 _CH_ASSET_TYPES = _IHS_ASSET_TYPES + [(r"^collective\s+trusts?\b", "Common/Collective Trust Fund")]
@@ -3715,7 +3727,8 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
             o.get("upright_chars") for o in PLAN_PARSERS.values()
             if o.get("layout") == layout and o.get("start_heading") == start_heading)
         # NY Hotel Trades 2025: its own column header, read at x_tolerance 1 (2026-12-12).
-        tmr_plan = next((o for o in PLAN_PARSERS.values() if layout == "typed_maturity_rate"
+        # Deseret 2025 (colon_headings) moved "(c)" off its column header (2026-12-12).
+        tmr_plan = next((o for o in PLAN_PARSERS.values() if layout in ("typed_maturity_rate", "colon_headings")
                          and o.get("layout") == layout and o.get("start_heading") == start_heading), {})
         if tmr_plan.get("columns_re"):
             header_re = re.compile(tmr_plan["columns_re"], re.I | re.M)
@@ -4281,7 +4294,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_summary_attached(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_headings":
         return _parse_colon_headings(pdf_path, page_nums,
-                                     PLAN_PARSERS.get(plan_id, {}).get("row_rounding", False))
+                                     PLAN_PARSERS.get(plan_id, {}).get("row_rounding", False),
+                                     PLAN_PARSERS.get(plan_id, {}))
     if layout == "nt_held_regions":
         return _parse_nt_held_regions(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("hedge_fund_rows"),
                                       PLAN_PARSERS.get(plan_id, {}).get("no_grand_total", False),
@@ -7370,13 +7384,25 @@ def _ch_clean(line: str) -> str:
     return " ".join(t for t in line.split() if t != "$")
 
 
-def _parse_colon_headings(pdf_path: str, page_nums: List[int], row_rounding: bool = False) -> Optional[Dict]:
+def _parse_colon_headings(pdf_path: str, page_nums: List[int], row_rounding: bool = False,
+                          options: Optional[Dict] = None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the colon_headings layout. Rows end
     "<rate> <maturity> <par> <cost> <value>"; a "<CATEGORY>:" line opens a
     section and a bare "<par> <cost> <value>" line closes it. The first
     section's heading prints just above its subtotal instead, so a heading
     met inside an unnamed open section names that section. row_rounding
-    allows half a dollar per row, as in typed_maturity_rate."""
+    allows half a dollar per row, as in typed_maturity_rate.
+
+    Plan options (registry, all optional; Deseret 2025, 2026-12-12):
+    columns_re replaces the column-header pattern; word_lines reads each page
+    with _word_line_text (its digits print split, "4 ,056,676"); heading_subtotals
+    takes "<CATEGORY>: [- -] <par> <cost> <value>" as the named subtotal closing
+    that category, "<CATEGORY>: - -" as a heading and a bare "- -" as nothing;
+    skip_lines drops matching body lines."""
+    options = options or {}
+    columns_re = re.compile(options["columns_re"], re.M) if options.get("columns_re") else _CH_COLUMNS_RE
+    skip_re = re.compile(options["skip_lines"]) if options.get("skip_lines") else None
+    heading_subtotals = options.get("heading_subtotals", False)
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -7384,12 +7410,14 @@ def _parse_colon_headings(pdf_path: str, page_nums: List[int], row_rounding: boo
         for page_num in page_nums:
             if not 1 <= page_num <= len(pdf.pages):
                 return None
-            text = pdf.pages[page_num - 1].extract_text() or ""
-            if not _CH_COLUMNS_RE.search(text):
+            page = pdf.pages[page_num - 1]
+            text = (_word_line_text(page) if options.get("word_lines") else page.extract_text()) or ""
+            if not columns_re.search(text):
                 return None
             lines = [l.strip() for l in text.splitlines()]
-            start = next(i + 1 for i, l in enumerate(lines) if _CH_COLUMNS_RE.match(l))
-            bodies[page_num] = [l for l in lines[start:] if l and not _CH_FOOTER_RE.match(l)]
+            start = next(i + 1 for i, l in enumerate(lines) if columns_re.match(l))
+            bodies[page_num] = [l for l in lines[start:] if l and not _CH_FOOTER_RE.match(l)
+                                and not (skip_re and skip_re.match(l))]
 
     sections, unparsed, pages = [], [], []
     current = None
@@ -7409,6 +7437,22 @@ def _parse_colon_headings(pdf_path: str, page_nums: List[int], row_rounding: boo
     for page_num in page_nums:
         mapped_rows = []
         for line in bodies[page_num]:
+            if heading_subtotals:
+                if re.fullmatch(r"-\s+-(?:\s+\((?:Continued|Concluded)\))?", line):
+                    continue
+                m = _CH_NAMED_SUBTOTAL_RE.match(_ch_clean(line))
+                if m and all(_NUM_RE.match(t) for t in m.group(2).split()):
+                    toks = m.group(2).split()
+                    if current is None or current["subtotal"] is not None or (
+                            current["heading"] and current["heading"] != m.group(1).strip()):
+                        unparsed.append({"page_number": page_num, "line": line})
+                    else:
+                        if not current["heading"]:
+                            set_heading(current, m.group(1).strip())
+                        current["subtotal"] = [_num(toks[1]), _num(toks[2])]
+                        current = None
+                    continue
+                line = re.sub(r":\s+-\s+-$", ":", line)
             if _CH_HEADING_RE.match(line):
                 heading = line[:-1].strip()
                 if current is not None and not current["heading"] and current["rows"]:
