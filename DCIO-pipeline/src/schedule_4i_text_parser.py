@@ -746,6 +746,19 @@ and row costs must both add up to it. First seen on the Employees' Retirement
 Plan of Bose Corporation (ack 20261014141619NAL0010822626001, pp.18-19):
 Partnerships/Joint Ventures $597,053,435, grand total $884,117,546.
 
+A fifty-sixth layout, "investments_owned_sections" (2026-12-12), is a trustee's
+holdings list attached in place of a Schedule H 4i: each section's first page
+prints "<trust name>" / "Investments Owned as of <date>" / "<Section>" / a
+column header, continuation pages print rows only, and no section or grand
+total is printed. Sections: "Bonds" and "Other" rows are "<CUSIP> <name>
+<cost> <value>", "Mutual Funds" rows "<CUSIP> <name> <shares> <cost> <value>
+<price>", "Private Equity" rows "<name> <6-digit property code> <book value>".
+Digits split by padding are rejoined. With no totals to tie, every body line
+must parse as a row, or the section fails. First seen on The Guardian Master
+Pension Plan Trust (ack 20261012125511NAL0004402274002, pp.1-17): mutual funds
+$120,581K = its certified mutual funds, private equity $344,371K = its
+certified partnerships/joint ventures.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -798,6 +811,13 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # The Guardian Master Pension Plan Trust 2025 (2026-12-12, ack
+    # 20261012125511NAL0004402274002, pp.1-17): the DFE attaches the trustee's
+    # "Investments Owned" list. 249 private equity lines = cert JV $344.4M; 5 Vanguard
+    # funds = cert MF $120.6M. Before this the plan staged nothing.
+    "135123390-020": {"name": "The Guardian Master Pension Plan Trust",
+                      "layout": "investments_owned_sections",
+                      "start_heading": r"^The\s+Guardian\s+Life\s+Insurance\s+Trust$"},
     # PNC Pension Plan (2026-12-12, ack 20261015163707NAL0009982320001, pp.19-20): the summary
     # itemizes the limited partnerships (78 lines, $891,173K = the statements) and points
     # to BNY Mellon's 472-page asset detail for everything else. Before this, nothing tied and
@@ -4147,6 +4167,24 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if len(run) > 12:
                         return []
         return []
+    if layout == "investments_owned_sections":
+        # From the first "<trust>" / "Investments Owned as of" page through every
+        # following page whose lines are rows; the first page that isn't ends the run.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None:
+                    if re.search(start_heading, text, re.M) and _IOS_TITLE_RE.search(text):
+                        start = page_num
+                        run.append(page_num)
+                    continue
+                if _IOS_TITLE_RE.search(text) or _ios_rows_only(text):
+                    run.append(page_num)
+                    if len(run) > 80:
+                        return []
+                else:
+                    break
+        return run
     if layout == "itemized_lp_summary":
         # Title + columns on every summary page; run from the partnership heading's
         # page to the bare grand total (the attached custodian report has neither).
@@ -4553,6 +4591,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "caps_totals_pct":
         return _parse_caps_totals_pct(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "investments_owned_sections":
+        return _parse_investments_owned_sections(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "itemized_lp_summary":
         return _parse_itemized_lp_summary(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_shares_bare_value":
@@ -10352,6 +10392,102 @@ def _parse_itemized_lp_summary(pdf_path: str, page_nums: List[int],
                                  and abs(section["cost_diff"]) <= tolerance and not unparsed)
     return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": True if section["reconciled"] else False}
+
+
+# investments_owned_sections (The Guardian Master Pension Plan Trust, 2026-12-12).
+_IOS_TITLE_RE = re.compile(r"^Investments\s+Owned\s+as\s+of\s+\d{1,2}/\d{1,2}/\d{4}$", re.M | re.I)
+_IOS_HEAD_RE = re.compile(r"^(?:CUSIP\s+)?Description\s+.*(?:Market\s*Value|Book\s+Value)(?:\s+Market\s+Price)?$", re.I)
+# Section heading -> (row pattern, asset type).
+_IOS_CUSIP_ROW = re.compile(r"^(?P<id>[0-9A-Z]{9})\s+(?P<name>.+?)\s+(?P<cost>[\d,]+)\s+(?P<value>[\d,]+)$")
+_IOS_FUND_ROW = re.compile(r"^(?P<id>[0-9A-Z]{9})\s+(?P<name>.+?)\s+(?P<units>[\d,]*\.\d+)\s+(?P<cost>[\d,]+)\s+"
+                           r"(?P<value>[\d,]+)\s+(?:\d\s)?[\d,]*\.\d+$")
+_IOS_PE_ROW = re.compile(r"^(?P<name>.+?)\s+(?P<code>\d{6})\s+(?P<value>[\d,]+)$")
+_IOS_SECTIONS = {
+    "bonds": (_IOS_CUSIP_ROW, "Bond"),
+    "other": (_IOS_CUSIP_ROW, "Bond"),
+    "mutual funds": (_IOS_FUND_ROW, "Mutual Fund"),
+    "private equity": (_IOS_PE_ROW, "Partnership Interest"),
+}
+
+
+def _ios_rows_only(text: str) -> bool:
+    """A continuation page: every non-blank line is a row of some section."""
+    lines = [l.strip() for l in _csb_join(text).splitlines() if l.strip()]
+    pats = {pat for pat, _ in _IOS_SECTIONS.values()}
+    return bool(lines) and all(any(p.match(l) for p in pats) for l in lines)
+
+
+def _parse_investments_owned_sections(pdf_path: str, page_nums: List[int],
+                                      options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the investments_owned_sections layout (see
+    module docstring). No totals are printed, so a section reconciles only when
+    every body line parsed; any stray line fails it. options (registry):
+    start_heading (the trust-name line), row_asset_types [(pattern, asset_type)]
+    on the row name, tried before the section's type."""
+    options = options or {}
+    title_re = re.compile(options.get("start_heading", r"^$"), re.I)
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        texts = {p: _csb_join(pdf.pages[p - 1].extract_text() or "") for p in page_nums}
+    if not _IOS_TITLE_RE.search(texts[page_nums[0]]):
+        return None
+
+    sections, pages, unparsed = [], [], []
+    current = None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in (l.strip() for l in texts[page_num].splitlines()):
+            if not line or title_re.match(line) or _IOS_TITLE_RE.match(line) or _IOS_HEAD_RE.match(line):
+                continue
+            if line.lower() in _IOS_SECTIONS:
+                if current is None or current["heading"] != line:
+                    current = {"heading": line, "asset_type": _IOS_SECTIONS[line.lower()][1],
+                               "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                               "cost_diff": None, "value_diff": None, "reconciled": None}
+                    sections.append(current)
+                continue
+            m = current and _IOS_SECTIONS[current["heading"].lower()][0].match(line)
+            if not m:
+                unparsed.append({"page_number": page_num, "line": line})
+                if current is not None:
+                    current["reconciled"] = False
+                continue
+            gd = m.groupdict()
+            name = gd["name"].strip()
+            cost = _num(gd["cost"]) if gd.get("cost") else None
+            value = _num(gd["value"])
+            asset_type = next((lbl for pat, lbl in row_types if re.search(pat, name, re.I)),
+                              current["asset_type"])
+            current["rows"] += 1
+            current["cost"] += cost or 0.0
+            current["value"] += value
+            mapped_rows.append({
+                "issuer_name": name,
+                "investment_description": "",
+                "asset_type": asset_type,
+                "asset_type_source": "row" if asset_type != current["asset_type"] else "section",
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": (gd.get("units") or "").replace(",", ""),
+                "asset_identifier": gd.get("id") or gd.get("code") or "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": current["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": None,
+            "grand_reconciled": False if unparsed else None}
 
 
 # colon_shares_bare_value (Bose Corporation, 2026-12-12).
