@@ -759,6 +759,19 @@ Pension Plan Trust (ack 20261012125511NAL0004402274002, pp.1-17): mutual funds
 $120,581K = its certified mutual funds, private equity $344,371K = its
 certified partnerships/joint ventures.
 
+A fifty-seventh layout, "heading_label_subtotals" (2026-12-12), repeats the plan
+name, title and a multi-line column header (registry columns_re = its last line)
+on every page. Sections open on a heading the registry lists (sections:
+[(heading pattern, asset_type)]); rows are "<name> <type label> [$] <cost|->
+[$] <value>", the label (registry row_labels) cut from the name; an amount-less
+line inside a section is the first line of a wrapped name. A bare "<cost>
+<value>" line closes the section (one-row sections print none); a bare "$
+<cost> $ <value>" line is the grand total, which every row must add up to.
+Digits split by padding ("8 ,773,593") are rejoined. First seen on Carpenters
+Pension Trust Fund for Northern California (ack 20260615210612NAL0000516034003,
+pp.31-32): limited partnerships $783,851,196 = its certified JV; grand total
+$6,501,995,062.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -811,6 +824,32 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # Carpenters Pension Trust Fund for Northern California, FY ending 2025-08-31
+    # (2026-12-12, ack 20260615210612NAL0000516034003, pp.31-32). Limited partnerships
+    # $783.9M = cert JV (the alt table held 3 rows / $435.0M). Typed by printed section;
+    # Camden Bonds Plus Fund LLC (a bond fund LLC) stays out of alts.
+    "946050970-001": {"name": "Carpenters Pension Trust Fund for Northern California",
+                      "layout": "heading_label_subtotals",
+                      "start_heading": r"^Carpenters\s+Pension\s+Trust\s+Fund\s+for\s+Northern\s+California$",
+                      "columns_re": r"^Lessor,\s+or\s+Similar\s+Party\s+par\s+or\s+maturity\s+value\s+Cost\s+Value$",
+                      "skip": r"^Carpenters\s+Pension\s+Trust\s+Fund\s+for\s+Northern\s+California$"
+                              r"|^Schedule\s+H,\s+Line\s+4i\b|^[A-Z][a-z]+\s+\d{1,2},\s+\d{4}$|^EIN:\s+94-6050970\b"
+                              r"|^\(a\)\s+\(b\)|^Description\s+of\s+investment$|^including\s+maturity\s+date,$"
+                              r"|^Identity\s+of\s+Issuer,\s+Borrower,|^\d{1,3}$",
+                      "sections": [
+                          (r"Mutual\s+Funds", "Mutual Fund"),
+                          (r"Corporate\s+Debt\s+Instruments", "Bond"),
+                          (r"Notes\s+and\s+mortgages", "Other Investments"),
+                          (r"Real\s+Estate", "Real Estate"),
+                          (r"Other\s+-\s+Real\s+Estate\s+Investment\s+Funds", "Real Estate"),
+                          (r"Common\s+Collective\s+Trusts", "Common/Collective Trust Fund"),
+                          (r"Other\s+-\s+Limited\s+Liability\s+Company", "Other Investments"),
+                          (r"Hedge\s+Funds", "Hedge Fund"),
+                          (r"103-12\s+Entity", "103-12 Investment Entity"),
+                          (r"Limited\s+Partnerships/Joint\s+Ventures", "Partnership Interest")],
+                      "row_labels": r"Mutual\s+Funds|Notes\s+and\s+mortgages|Other\s+-\s+Real\s+Estate\s+Investment\s+Funds"
+                                    r"|Real\s+Estate|Common\s+Collective\s+Trusts|Limited\s+Liability\s+Company"
+                                    r"|Hedge\s+Funds|103-12\s+Entity|Limited\s+Partnership"},
     # The Guardian Master Pension Plan Trust 2025 (2026-12-12, ack
     # 20261012125511NAL0004402274002, pp.1-17): the DFE attaches the trustee's
     # "Investments Owned" list. 249 private equity lines = cert JV $344.4M; 5 Vanguard
@@ -4167,6 +4206,28 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if len(run) > 12:
                         return []
         return []
+    if layout == "heading_label_subtotals":
+        # Plan header + columns on every page: run from start_heading's page to the bare
+        # "$ <cost> $ <value>" grand total.
+        hls = next((o for o in PLAN_PARSERS.values() if o.get("layout") == layout
+                    and o.get("start_heading") == start_heading), {})
+        if not hls.get("columns_re"):
+            return []
+        cols = re.compile(hls["columns_re"], re.M | re.I)
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = _csb_join(page.extract_text() or "")
+                if not (re.search(start_heading, text, re.M) and cols.search(text)):
+                    if start is not None:
+                        return []
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _HLS_GRAND_RE.search(text):
+                    return run
+                if len(run) > 40:
+                    return []
+        return []
     if layout == "investments_owned_sections":
         # From the first "<trust>" / "Investments Owned as of" page through every
         # following page whose lines are rows; the first page that isn't ends the run.
@@ -4591,6 +4652,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "caps_totals_pct":
         return _parse_caps_totals_pct(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "heading_label_subtotals":
+        return _parse_heading_label_subtotals(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "investments_owned_sections":
         return _parse_investments_owned_sections(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "itemized_lp_summary":
@@ -10392,6 +10455,133 @@ def _parse_itemized_lp_summary(pdf_path: str, page_nums: List[int],
                                  and abs(section["cost_diff"]) <= tolerance and not unparsed)
     return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": True if section["reconciled"] else False}
+
+
+# heading_label_subtotals (Carpenters Pension Trust Fund for Northern California, 2026-12-12).
+_HLS_GRAND_RE = re.compile(r"^\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M)
+_HLS_SUBTOTAL_RE = re.compile(r"^([\d,]+|-)\s+([\d,]+)$")
+_HLS_AMOUNTS = r"\s+\$?\s*(?P<cost>[\d,]+|-)\s+\$?\s*(?P<value>[\d,]+)$"
+
+
+def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
+                                   options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the heading_label_subtotals layout (see module
+    docstring). options (registry): start_heading, columns_re, skip, sections
+    [(heading pattern, asset_type)], row_labels (alternation cut from row names),
+    row_asset_types [(pattern, asset_type)] on the name, tried before the section's."""
+    options = options or {}
+    if not (options.get("columns_re") and options.get("sections") and options.get("row_labels")):
+        return None
+    cols_re = re.compile(options["columns_re"], re.I)
+    skip_re = re.compile(options["skip"], re.I) if options.get("skip") else None
+    heads = [(re.compile(r"^(?:" + pat + r")$", re.I), t) for pat, t in options["sections"]]
+    row_re = re.compile(r"^(?P<name>.+?)\s+(?:" + options["row_labels"] + r")" + _HLS_AMOUNTS, re.I)
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in _csb_join(pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            head = next((j for j, l in enumerate(lines) if cols_re.match(l)), None)
+            if head is None:
+                return None
+            bodies[page_num] = [l for l in lines[head + 1:] if l and not (skip_re and skip_re.match(l))]
+
+    def num(x):
+        return 0.0 if x == "-" else float(x.replace(",", ""))
+
+    sections, pages, unparsed = [], [], []
+    current, pending, grand_total = None, [], None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            g = _HLS_GRAND_RE.match(line)
+            if g:
+                grand_total = [num(g.group(1)), num(g.group(2))]
+                continue
+            h = next((t for rx, t in heads if rx.match(line)), None)
+            if h is not None and not pending:
+                current = {"heading": line, "asset_type": h, "partial": False, "rows": 0, "cost": 0.0,
+                           "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None,
+                           "reconciled": None}
+                sections.append(current)
+                continue
+            s = _HLS_SUBTOTAL_RE.match(line)
+            if s and current is not None and not pending:
+                cost, value = num(s.group(1)), num(s.group(2))
+                current["subtotal"] = [cost, value]
+                current["cost_diff"] = current["cost"] - cost
+                current["value_diff"] = current["value"] - value
+                current["reconciled"] = abs(current["value_diff"]) <= 1.0 and abs(current["cost_diff"]) <= 1.0
+                continue
+            r = row_re.match(line)
+            if r and current is not None:
+                name = " ".join(pending + [r.group("name").lstrip("* ")]).strip()
+                pending = []
+                cost, value = num(r.group("cost")), num(r.group("value"))
+                asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)), current["asset_type"])
+                current["rows"] += 1
+                current["cost"] += cost
+                current["value"] += value
+                mapped_rows.append({
+                    "issuer_name": name,
+                    "investment_description": "",
+                    "asset_type": asset_type,
+                    "asset_type_source": "row" if asset_type != current["asset_type"] else "section",
+                    "par_value": "",
+                    "cost": _fmt(cost),
+                    "current_value": _fmt(value),
+                    "units_or_shares": "",
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": current["heading"],
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            # A row with no type label (Corporate Debt Instruments): name + amounts.
+            plain = re.match(r"^(?P<name>.*[A-Za-z].*?)" + _HLS_AMOUNTS, line)
+            if plain and current is not None and not pending:
+                cost, value = num(plain.group("cost")), num(plain.group("value"))
+                current["rows"] += 1
+                current["cost"] += cost
+                current["value"] += value
+                mapped_rows.append({
+                    "issuer_name": plain.group("name").strip(), "investment_description": "",
+                    "asset_type": current["asset_type"], "asset_type_source": "section", "par_value": "",
+                    "cost": _fmt(cost), "current_value": _fmt(value), "units_or_shares": "",
+                    "asset_identifier": "", "interest_rate": "", "maturity_date": "",
+                    "section_heading": current["heading"], "extraction_method": "sch4i_text",
+                    "page_number": page_num, "row_id": len(mapped_rows) + 1,
+                })
+                continue
+            if current is not None and not re.search(r"\d\s*$", line):
+                pending.append(line)
+                continue
+            unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if pending:
+        unparsed.append({"page_number": page_nums[-1], "line": "unclosed wrapped name " + " ".join(pending)})
+    for sec in sections:
+        # A section of two or more rows must print its subtotal.
+        if sec["subtotal"] is None and sec["rows"] > 1:
+            sec["reconciled"] = False
+    grand_reconciled = False
+    if grand_total is not None and not unparsed and sections:
+        grand_reconciled = (abs(sum(s["value"] for s in sections) - grand_total[1]) <= 1.0
+                            and abs(sum(s["cost"] for s in sections) - grand_total[0]) <= 1.0)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed,
+            "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
 # investments_owned_sections (The Guardian Master Pension Plan Trust, 2026-12-12).
