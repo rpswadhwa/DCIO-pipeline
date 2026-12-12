@@ -2216,6 +2216,9 @@ PLAN_PARSERS = {
                       "layout": "jpm_held", "start_heading": r"^NONINTEREST-BEARING\s+CASH$"},
     "360698440-300": {"name": "Abbott - AbbVie Multiple Employer Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Abbott\s+-\s+AbbVie$",
+                      # 2025 (2026-12-12): the first page's header drops "Identity of issuer and".
+                      "columns_re": r"^\(a\)\s+(?:Identity\s+of\s+issuer\s+and\s+)?description\s+of\s+asset\s+"
+                                    r"par\s+value\s+Cost\s+value$",
                       # Also keeps "TOTAL CAP INTL 3.127% ..." (a bond) from closing a section.
                       "headings": r"^(?:U\.S\.\s+government\s+securities|Corporate\s+debt\s+instruments\s+-\s+"
                                   r"(?:preferred|other)|Corporate\s+(?:preferred|common)\s+stocks"
