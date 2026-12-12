@@ -1024,6 +1024,16 @@ PLAN_PARSERS = {
     "043294527-004": {"name": "MGB ERISA Master Trust", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
     # GE Pension Trust: same BNY composite, report id GEAC (2026-10-15).
+    # New Ships, Inc. Pension Master Trust (Huntington Ingalls): BNY composite
+    # NSAK, pp.9-294, 12 sections all tie, no grand-totals page. Two CITs print
+    # under other headings and go to the CIT table: "JPM STRATEGIC PROPRT JPMCB
+    # COMMINGLED FUND" under partnerships ($272.0M; JV then = cert $1,065.5M) and
+    # "WTC CIF II MULTI SEC CREDIT" under registered investment company ($89.8M)
+    # (2026-12-12).
+    "273776787-100": {"name": "New Ships, Inc. Pension Master Trust", "layout": "bny_h30t",
+                      "start_heading": r"^INTEREST\s+BEARING\s+CASH$",
+                      "row_asset_types": [(r"\bJPMCB\s+COMMINGLED\s+FUND\b", "Common/Collective Trust Fund"),
+                                          (r"^WTC\s+CIF\s+II\b", "Common/Collective Trust Fund")]},
     "140689340-001": {"name": "GE Pension Trust", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
     # Northrop Grumman DB Master Trust: the Alternative Investments Fund composite (2026-10-15).
@@ -4298,7 +4308,7 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
     if layout == "jpm_fd406":
         return _parse_jpm_fd406(pdf_path, page_nums)
     if layout == "bny_h30t":
-        return _parse_bny_h30t(pdf_path, page_nums)
+        return _parse_bny_h30t(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"))
     if layout == "flat_cost_value":
         return _parse_flat_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}).get("untyped_as", ""),
                                       PLAN_PARSERS.get(plan_id, {}).get("row_asset_types"),
@@ -5027,9 +5037,13 @@ def _parse_jpm_fd406(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
-def _parse_bny_h30t(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
+def _parse_bny_h30t(pdf_path: str, page_nums: List[int], row_asset_types=None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the bny_h30t layout. The pages must start
-    at the first section heading so every section opens in range."""
+    at the first section heading so every section opens in range.
+    row_asset_types (optional, plan registry): [(pattern, asset_type)] matched on
+    the holding's description; the first match retypes that row only. Section
+    totals are unchanged (New Ships: a JPMCB commingled fund printed under
+    partnerships is a CIT, 2026-12-12)."""
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -5132,6 +5146,10 @@ def _parse_bny_h30t(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
                     asset_type = detect_asset_type(f"{current['heading']} {title}")
                     row["asset_type"] = asset_type
                     row["asset_type_source"] = "row" if asset_type else "none"
+                override = next((label for pattern, label in (row_asset_types or [])
+                                 if re.search(pattern, title, re.I)), None)
+                if override is not None:
+                    row["asset_type"], row["asset_type_source"] = override, "row"
                 holding = {"row": row, "value": value or 0.0, "accounts": 0.0, "n_accounts": 0}
                 # Holdings sold during the year (current value 0) count but aren't loaded.
                 if value:
