@@ -734,6 +734,18 @@ Group, Inc. Pension Plan (ack 20261015163707NAL0009982320001, pp.19-20): 78
 partnerships, $891,173K = the statements' limited partnerships (the "included
 above" line prints $887,124K).
 
+A fifty-fifth layout, "colon_shares_bare_value" (2026-12-12), prints the title
+"SCHEDULE H, LINE 4i - SCHEDULE OF ASSETS (HELD AT END OF YEAR)" and a column
+header ending "Lessor, or Similar Party Par or Maturity Value Cost Current
+Value" on every page. Categories open on a "<Category>:" line; rows are
+"<name> <units> share(s) <cost> <value>" (or "<name> $ <cost> $ <value>"), and
+a bare "<value>" line (no cost) closes the category; a one-row category prints
+no total. Digits split by padding ("2 ,481,340", "1 38,954,350") are rejoined.
+"Total investments $ <cost> $ <value>" is the grand total: category values
+and row costs must both add up to it. First seen on the Employees' Retirement
+Plan of Bose Corporation (ack 20261014141619NAL0010822626001, pp.18-19):
+Partnerships/Joint Ventures $597,053,435, grand total $884,117,546.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -796,6 +808,25 @@ PLAN_PARSERS = {
                       "start_heading": r"^Limited\s+partnerships:$",
                       "amount_scale": 1000,
                       "row_asset_types": [(r"^HIG\s+Realty\s+Partners\b", "Real Estate")]},
+    # Employees' Retirement Plan of Bose Corporation 2025 (2026-12-12), pp.18-19. Four
+    # collective trusts print under Partnerships/Joint Ventures; CITs always go to the
+    # CIT table, so they are retyped by name. LGIMA Long Duration ($49.6M) says
+    # nothing of a trust and stays as printed.
+    "042655386-001": {"name": "Employees' Retirement Plan of Bose Corporation",
+                      "layout": "colon_shares_bare_value",
+                      "start_heading": r"^Cash\s+and\s+Cash\s+Equivalents:$",
+                      "section_types": [(r"^Partnerships/Joint\s+Ventures$", "Partnership Interest"),
+                                        (r"^Common\s+Collective\s+Trusts$", "Common/Collective Trust Fund"),
+                                        (r"^Mutual\s+Funds$", "Mutual Fund"),
+                                        (r"^Common\s+Stocks$", "Common Stock"),
+                                        (r"^Cash\s+and\s+Cash\s+Equivalents$", "Short-Term Investment Fund")],
+                      "row_asset_types": [
+                          (r"^Silchester\s+International\s+Value\s+Equity\s+Growth\s+Trust$",
+                           "Common/Collective Trust Fund"),
+                          (r"^Metlife\s+Intermediate\s+Cred\s+Collect\s+Tru$", "Common/Collective Trust Fund"),
+                          (r"^John\s+Hancock\s+Street\s+Fix\s+In\s+Trust\s+Class\s+14$",
+                           "Common/Collective Trust Fund"),
+                          (r"^Ir\+m\s+Core\s+bond\s+collective\s+Fd\s+CI\s+Ms$", "Common/Collective Trust Fund")]},
     # Justworks 401(k) (2026-12-11): Empower ticker print, no fund types. Its
     # certified mutual funds $5,194.6M = TOTALS less the two brokerage
     # windows (SDBEMP, SDBEMR) and GWNQ20, the 2.350% guaranteed account. DGCXX
@@ -3959,6 +3990,24 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if len(run) > 4:
                         return []
         return []
+    if layout == "colon_shares_bare_value":
+        # Title + columns on every page; run from start_heading's page to the grand total.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_CSB_TITLE_RE.search(text) and _CSB_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return []
+                    continue
+                if start is None and re.search(start_heading, text, re.M | re.I):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _CSB_GRAND_RE.search(_csb_join(text)):
+                        return run
+                    if len(run) > 20:
+                        return []
+        return []
     if layout == "caps_totals_pct":
         # Plan name, title and columns on every page: run to "TOTAL INVESTMENTS".
         with pdfplumber.open(pdf_path) as pdf:
@@ -4330,6 +4379,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_caps_totals_pct(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "itemized_lp_summary":
         return _parse_itemized_lp_summary(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "colon_shares_bare_value":
+        return _parse_colon_shares_bare_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "summary_exhibit_funds":
         return _parse_summary_exhibit_funds(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "label_rows_grand":
@@ -10022,6 +10073,133 @@ def _parse_itemized_lp_summary(pdf_path: str, page_nums: List[int],
                                  and abs(section["cost_diff"]) <= tolerance and not unparsed)
     return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": True if section["reconciled"] else False}
+
+
+# colon_shares_bare_value (Bose Corporation, 2026-12-12).
+_CSB_TITLE_RE = re.compile(r"^SCHEDULE\s+H,\s+LINE\s+4i\s+-\s+SCHEDULE\s+OF\s+ASSETS\s+\(HELD\s+AT\s+END\s+OF\s+YEAR\)",
+                           re.M | re.I)
+_CSB_COLUMNS_RE = re.compile(r"^\(a\)\s+Lessor,\s+or\s+Similar\s+Party\s+Par\s+or\s+Maturity\s+Value\s+Cost\s+"
+                             r"Current\s+Value$", re.M | re.I)
+_CSB_GRAND_RE = re.compile(r"^Total\s+investments\s+\$?\s*([\d,]+)\s+\$?\s*([\d,]+)$", re.M | re.I)
+_CSB_ROW_RE = re.compile(r"^(?P<name>.+?)\s+(?P<units>[\d,.]+)\s+shares?\s+\$?\s*(?P<cost>[\d,]+|-)\s+"
+                         r"\$?\s*(?P<value>[\d,]+)$", re.I)
+_CSB_DOLLAR_ROW_RE = re.compile(r"^(?P<name>.*\D)\s+\$\s*(?P<cost>[\d,]+|-)\s+\$\s*(?P<value>[\d,]+)$")
+_CSB_BARE_RE = re.compile(r"^\$?\s*(\d{1,3}(?:,\d{3})+)$")
+_CSB_SKIP_RE = re.compile(r"^(?:\*\s*Denotes\s+a\s+party-in-interest\b.*|\d{1,3})$", re.I)
+
+
+def _csb_join(text: str) -> str:
+    """Rejoin amounts split by padding: "2 ,481,340", "1 38,954,350"."""
+    return re.sub(r"(?<![\d,.])(\d) (\d{0,2},\d{3})", r"\1\2", text)
+
+
+def _parse_colon_shares_bare_value(pdf_path: str, page_nums: List[int],
+                                   options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the colon_shares_bare_value layout (see module
+    docstring). options (registry): section_types [(pattern, asset_type)] on the
+    category name; row_asset_types [(pattern, asset_type)] on the row name win."""
+    options = options or {}
+    section_types = options.get("section_types", [])
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            text = _csb_join(pdf.pages[page_num - 1].extract_text() or "")
+            lines = [l.strip() for l in text.splitlines()]
+            head = next((j for j, l in enumerate(lines) if _CSB_COLUMNS_RE.match(l)), None)
+            if head is None:
+                return None
+            bodies[page_num] = [l for l in lines[head + 1:] if l and not _CSB_SKIP_RE.match(l)]
+
+    sections, pages, unparsed = [], [], []
+    current, grand_total, row_cost = None, None, 0.0
+
+    def close(value):
+        current["subtotal"] = [None, value]
+        current["value_diff"] = current["value"] - value
+        current["reconciled"] = abs(current["value_diff"]) <= 1.0
+
+    def is_open():
+        return current is not None and current["subtotal"] is None
+
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            g = _CSB_GRAND_RE.match(line)
+            if g:
+                if is_open() and current["rows"] == 1:
+                    close(current["value"])
+                grand_total = [_num(g.group(1)), _num(g.group(2))]
+                continue
+            if line.endswith(":") and not re.search(r"\d", line):
+                if is_open() and current["heading"] == line[:-1].strip():
+                    continue   # the category heading repeats on a continuation page
+                if is_open() and current["rows"] == 1:
+                    close(current["value"])   # a one-row category prints no total
+                if is_open():
+                    unparsed.append({"page_number": page_num, "line": f"no total before {line}"})
+                heading = line[:-1].strip()
+                current = {"heading": heading, "asset_type": _section_type(section_types, heading),
+                           "partial": False, "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                           "cost_diff": None, "value_diff": None, "reconciled": None}
+                sections.append(current)
+                continue
+            bare = _CSB_BARE_RE.match(line)
+            if bare and is_open():
+                close(_num(bare.group(1)))
+                continue
+            m = _CSB_ROW_RE.match(line) or _CSB_DOLLAR_ROW_RE.match(line)
+            if not m or not is_open():
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            name = m.group("name").lstrip("* ").strip()
+            cost = 0.0 if m.group("cost") == "-" else _num(m.group("cost"))
+            value = _num(m.group("value"))
+            units = m.groupdict().get("units") or ""
+            asset_type = next((lbl for pat, lbl in row_types if re.search(pat, name, re.I)),
+                              current["asset_type"])
+            current["rows"] += 1
+            current["cost"] += cost
+            current["value"] += value
+            row_cost += cost
+            mapped_rows.append({
+                "issuer_name": name,
+                "investment_description": "",
+                "asset_type": asset_type,
+                "asset_type_source": "row" if asset_type != current["asset_type"] else "section",
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": units,
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": current["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if grand_total is None:
+        grand_reconciled = False
+        unparsed.append({"page_number": page_nums[-1], "line": "no Total investments line found"})
+    else:
+        value = sum(s["value"] for s in sections)
+        # Values tie to the dollar; the printed cost total carries rounding (Bose 2025: rows
+        # add to $583,578,820 against $583,578,822), so cost gets $5.
+        grand_reconciled = (abs(value - grand_total[1]) <= 1.0 and abs(row_cost - grand_total[0]) <= 5.0
+                            and not unparsed)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": grand_reconciled}
 
 
 def _parse_shares_a_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
