@@ -1252,9 +1252,11 @@ PLAN_PARSERS = {
     # Directors Guild of America - Producer Pension Plan: pp.19-65, an asset-type
     # column after each name; some names wrap, some print clipped to a word
     # ("PARTNERSHIP"). Partnership/joint venture = cert JV (2026-10-16).
+    # 2025 (2026-12-12): the header's last line is "Rate (%) Value".
     "956027308-002": {"name": "Directors Guild of America - Producer Pension Plan",
                       "layout": "typed_maturity_rate",
                       "start_heading": r"^DIRECTORS\s+GUILD\s+OF\s+AMERICA\s+-\s+PRODUCER\s+PENSION\s+PLAN\b",
+                      "columns_re": r"^Rate\s+\(%\)\s+Value$",
                       # No word of four letters but a rate/type word: "0.85", "02/35 4.78",
                       # "144A", "3", "PARTNERSHIP" (2026-10-17).
                       "clipped_name": r"(?!.*\b(?!(?:VAR|FIXED|FLT|PARTNERSHIP)\b)[A-Za-z]{4,}).*",
@@ -2146,12 +2148,13 @@ PLAN_PARSERS = {
     # Factory Mutual Insurance Company Pension Plan: pp.27-53. Limited
     # partnerships $528,837,776 = cert JV; the filer's cost subtotal for them
     # is $450 under its rows (value ties), and its grand total prints one
-    # digit short at the page edge (2026-10-17).
+    # digit short at the page edge (2026-10-17). 2025 (2026-12-12) prints
+    # "exchange traded" unhyphenated, its cost subtotal and grand total in full.
     "050316605-001": {"name": "Factory Mutual Insurance Company Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Factory\s+Mutual\s+Insurance\s+Company\s+Pension\s+Plan$",
                       "row_rounding": True, "leading_id": True, "grand_clipped_digits": 1,
                       "headings": r"^(?:Cash|Currency|Common\s+stocks?|U\.S\.\s+government\s+securities|Corporate\s+bonds"
-                                  r"|Municipal\s+bonds|Sovereign\s+debt|Mutual\s+funds\s+and\s+exchange-traded\s+funds"
+                                  r"|Municipal\s+bonds|Sovereign\s+debt|Mutual\s+funds\s+and\s+exchange[\s-]traded\s+funds"
                                   r"|Common\s+collective\s+trusts|Limited\s+partnerships)$",
                       # Cash and currency are each one "Total interest bearing ..." line;
                       # two rows print no amounts (912810TW8's second lot, 31418ASC3's).
@@ -2162,7 +2165,7 @@ PLAN_PARSERS = {
                                             "Short-Term Investment Fund")],
                       "subtotal_cost_errata": {"Limited partnerships": -450},
                       "heading_asset_types": [(r"^Common\s+collective\s+trusts$", "Common/Collective Trust Fund"),
-                                              (r"^Mutual\s+funds\s+and\s+exchange-traded\s+funds$", "Mutual Fund"),
+                                              (r"^Mutual\s+funds\s+and\s+exchange[\s-]traded\s+funds$", "Mutual Fund"),
                                               (r"^Sovereign\s+debt$", "Bond")]},
     # Exelon Corp Pension Master Trust - Private Equity Pool 2016: one page, p.10 (2026-10-17).
     "232990190-419": {"name": "Exelon Corp Pension Master Trust - Private Equity Pool 2016",
@@ -2177,6 +2180,10 @@ PLAN_PARSERS = {
                       "start_heading": r"^CONSTELLATION\s+PENSION\s+MASTER\s+TRUST-\s*PRIVATE\s+EQUITY\s+NEW\s+POOL$",
                       "row_rounding": True,
                       "heading_asset_types": [(r"^CORPORATE\s+STOCK\s+-\s+PREFERRED$", "Partnership Interest")]},
+    # Parker DB Pension Plan 2025: BNY's M1102E report for the Parker-Hannifin Master
+    # Trust, pp.20-66, in a font whose glyph ids are ASCII less 29 (2026-12-12).
+    "340451060-080": {"name": "Parker Defined Benefit Pension Plan", "layout": "soi_revalued_cost",
+                      "start_heading": r"^INTEREST-BEARING\s+CASH$"},
     # Textron Inc. Master Trust: the whole schedule from its first section (2026-10-16).
     "133380685-001": {"name": "Textron Inc. Master Trust", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
@@ -2854,7 +2861,11 @@ _DC_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+\(c\)\s+\(d\)\s+\(e\)$"
 _DC_GRAND_RE = re.compile(r"^\$\s*[\d,]+\s+\$\s*[\d,]+$", re.M)
 _DC_FOOTER_RE = re.compile(r"^See\s+Independent\s+Auditor|^\*\s*Denote\s*s\s+Party-in-interest|^\d+$"
                            r"|^See\s+Report\s+on\s+Supplementary\s+Information|^Employee\s+Retirement\s+Income\s+Security"
-                           r"|^\*\s*-\s*Indicates\s+a\s+party-in-interest$")
+                           r"|^\*\s*-\s*Indicates\s+a\s+party-in-interest$"
+                           # The same footer wrapped at a different word (AFM and
+                           # Producer-Writers 2025, 2026-12-12).
+                           r"|^Regulations\s+for\s+Reporting\s+and\s+Disclosure\s+Under\s+the\s+Employee\b"
+                           r"|^Retirement\s+Income\s+Security\s+Act\s+of\s+1974\.?$")
 _DC_RATE_RE = re.compile(r"^(?:N/A|VAR|\d*\.\d+%)$")
 _DC_MATURITY_RE = re.compile(r"^(?:N/A|\d{1,2}/\d{1,2}/\d{4})$")
 # The Description column, run into the name.
@@ -6895,6 +6906,10 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
         section["cost_diff"] = section["cost"] + gap[0] + errata - subtotal[0]
         section["value_diff"] = section["value"] + gap[1] - subtotal[1]
         tol = 1.0 + (0.5 * section["rows"] if row_rounding else 0.0)
+        # An erratum is one year's misprint: a later filing whose subtotal ties
+        # as printed still reconciles (Factory Mutual 2025, 2026-12-12).
+        if errata and abs(section["cost_diff"]) > tol and abs(section["cost_diff"] - errata) <= tol:
+            section["cost_diff"] -= errata
         section["reconciled"] = abs(section["value_diff"]) <= tol and abs(section["cost_diff"]) <= tol
 
     def amounts(t: Optional[tuple]) -> Optional[List[float]]:
@@ -7162,7 +7177,10 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
     if grand_total is not None:
         tol = 1.0 + (0.5 * sum(s["rows"] for s in sections) if row_rounding else 0.0)
         clipped = options.get("grand_clipped_digits", 0)
-        if clipped:
+        # Only scaled when the printed total doesn't already tie: a later year
+        # may print every digit (Factory Mutual 2025, 2026-12-12).
+        if clipped and abs(sum(s["value"] for s in sections)
+                           + sum(g[1] for g in missing.values()) - grand_total[1]) > tol:
             grand_total = [None if g is None else g * 10 ** clipped for g in grand_total]
             tol += 10 ** clipped
         gap_cost, gap_value = sum(g[0] for g in missing.values()), sum(g[1] for g in missing.values())
