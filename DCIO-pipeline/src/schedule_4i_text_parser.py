@@ -719,6 +719,21 @@ seen on Kaiser Foundation Health Plan, Inc. Retiree Health and Welfare Plan
 it): mutual funds $3,781,637,368 = its certified mutual funds; grand total
 $5,696,882,747.
 
+A fifty-fourth layout, "itemized_lp_summary" (2026-12-12), is a one-to-two page
+summary titled "Schedule H, Line 4(i) - Schedule of Assets (Held at End of
+Year)" (column header ending "Lessor or Similar Party ... Cost Current Value",
+amounts in thousands) whose first line is the custodian's whole-fund total
+("Various (see attached)"), then "Less: ... Limited partnerships included above
+(<cost>) (<value>)", then "Limited partnerships:" and one "<name> <cost>
+<value>" line per partnership, closed by a bare "$ <cost> $ <value>" grand
+total. Only the partnership lines become rows; the summary lines above them
+plus the partnership lines must equal the grand total (the "included above"
+deduction can differ from the itemized list). The attached custodian report
+(every other holding) is not read. First seen on The PNC Financial Services
+Group, Inc. Pension Plan (ack 20261015163707NAL0009982320001, pp.19-20): 78
+partnerships, $891,173K = the statements' limited partnerships (the "included
+above" line prints $887,124K).
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -771,6 +786,16 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # PNC Pension Plan (2026-12-12, ack 20261015163707NAL0009982320001, pp.19-20): the summary
+    # itemizes the limited partnerships (78 lines, $891,173K = the statements) and points
+    # to BNY Mellon's 472-page asset detail for everything else. Before this, nothing tied and
+    # the plan staged $0.2M with no alternatives. HIG Realty Partners is the one real estate
+    # partnership (BNY files it under Real Estate); the rest are private equity / credit LPs.
+    "251435979-002": {"name": "The PNC Financial Services Group, Inc. Pension Plan",
+                      "layout": "itemized_lp_summary",
+                      "start_heading": r"^Limited\s+partnerships:$",
+                      "amount_scale": 1000,
+                      "row_asset_types": [(r"^HIG\s+Realty\s+Partners\b", "Real Estate")]},
     # Justworks 401(k) (2026-12-11): Empower ticker print, no fund types. Its
     # certified mutual funds $5,194.6M = TOTALS less the two brokerage
     # windows (SDBEMP, SDBEMR) and GWNQ20, the 2.350% guaranteed account. DGCXX
@@ -3887,6 +3912,25 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if len(run) > 12:
                         return []
         return []
+    if layout == "itemized_lp_summary":
+        # Title + columns on every summary page; run from the partnership heading's
+        # page to the bare grand total (the attached custodian report has neither).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_ILS_TITLE_RE.search(text) and _ILS_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return []
+                    continue
+                if start is None and re.search(start_heading, text, re.M | re.I):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+                    if _ILS_GRAND_RE.search(text):
+                        return run
+                    if len(run) > 4:
+                        return []
+        return []
     if layout == "caps_totals_pct":
         # Plan name, title and columns on every page: run to "TOTAL INVESTMENTS".
         with pdfplumber.open(pdf_path) as pdf:
@@ -4256,6 +4300,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_shares_a_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "caps_totals_pct":
         return _parse_caps_totals_pct(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "itemized_lp_summary":
+        return _parse_itemized_lp_summary(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "summary_exhibit_funds":
         return _parse_summary_exhibit_funds(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "label_rows_grand":
@@ -9831,6 +9877,111 @@ def _parse_label_rows_grand(pdf_path: str, page_nums: List[int], options: Option
         grand_reconciled = False
     return {"pages": pages, "sections": [section], "unparsed": unparsed,
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
+
+
+_ILS_TITLE_RE = re.compile(r"^Schedule H, Line 4\(i\) - Schedule of Assets \(Held at End of Year\)$", re.M)
+_ILS_COLUMNS_RE = re.compile(r"^Lessor or Similar Party\b.*\bCost Current Value$", re.M)
+_ILS_GRAND_RE = re.compile(r"^\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M)
+_ILS_SKIP_RE = re.compile(r"^(?:\*\s*A party in interest\b.*|\d{1,3})$", re.I)
+
+
+def _parse_itemized_lp_summary(pdf_path: str, page_nums: List[int],
+                               options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the itemized_lp_summary layout (see module
+    docstring). Rows are the partnership lines only; the summary lines above
+    them plus the rows must equal the printed grand total. options (registry):
+    start_heading opens the rows, amount_scale (amounts in thousands),
+    row_asset_types [(pattern, asset_type)] tried before Partnership Interest."""
+    options = options or {}
+    heading_re = re.compile(options.get("start_heading", r"^Limited\s+partnerships:$"), re.I)
+    scale = options.get("amount_scale", 1)
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            text = pdf.pages[page_num - 1].extract_text() or ""
+            lines = [l.strip() for l in text.splitlines()]
+            head = next((j for j, l in enumerate(lines) if _ILS_COLUMNS_RE.match(l)), None)
+            if head is None or not _ILS_TITLE_RE.search(text):
+                return None
+            bodies[page_num] = [l for l in lines[head + 1:] if l and not _ILS_SKIP_RE.match(l)]
+
+    section = {"heading": "Limited partnerships", "asset_type": "Partnership Interest", "partial": False,
+               "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None, "cost_diff": None,
+               "value_diff": None, "reconciled": None}
+    pages, unparsed = [], []
+    included, grand_total, in_rows = None, None, False
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            clean = " ".join(tok for tok in line.split() if tok != "$")
+            if not in_rows:
+                # Summary lines above the partnerships: the custodian total, the adjustments
+                # and the "included above" deduction, each "<cost> <value>" with its sign.
+                t = _trailing_nums(clean, 2)
+                if heading_re.match(line):
+                    in_rows = True
+                elif t:
+                    included = [a + (b or 0.0) * scale for a, b in zip(included or [0.0, 0.0], t[1])]
+                continue
+            grand = _ILS_GRAND_RE.match(line)
+            if grand:
+                grand_total = [_num(grand.group(1)) * scale, _num(grand.group(2)) * scale]
+                continue
+            t = _trailing_nums(clean, 2)
+            if not t or not t[0]:
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            name = t[0].lstrip("* ").strip()
+            cost, value = (t[1][0] or 0.0) * scale, (t[1][1] or 0.0) * scale
+            asset_type = next((lbl for pat, lbl in row_types if re.search(pat, name, re.I)), "Partnership Interest")
+            section["rows"] += 1
+            section["cost"] += cost
+            section["value"] += value
+            mapped_rows.append({
+                "issuer_name": name,
+                "investment_description": "",
+                "asset_type": asset_type,
+                "asset_type_source": "row",
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": "",
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": "Limited partnerships",
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    if included is None or grand_total is None or not in_rows:
+        unparsed.append({"page_number": page_nums[-1], "line": "no summary lines / closing total found"})
+        section["reconciled"] = False
+    else:
+        # The grand total = the summary lines above the partnerships + the partnership
+        # lines, so the partnerships must equal grand - summary. PNC 2025's "included
+        # above" deduction ($887,124K) is $4,049K below its itemized list ($891,173K,
+        # = the statements); the grand total takes the itemized list.
+        tolerance = scale * 2
+        expected = [g - i for g, i in zip(grand_total, included)]
+        section["subtotal"] = expected
+        section["cost_diff"] = section["cost"] - expected[0]
+        section["value_diff"] = section["value"] - expected[1]
+        section["reconciled"] = (abs(section["value_diff"]) <= tolerance
+                                 and abs(section["cost_diff"]) <= tolerance and not unparsed)
+    return {"pages": pages, "sections": [section], "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": True if section["reconciled"] else False}
 
 
 def _parse_shares_a_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
