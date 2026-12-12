@@ -1612,13 +1612,23 @@ PLAN_PARSERS = {
                       "categories": r"Cash\s+and\s+short-term\s+investments|Government\s+Securities|Bonds"
                                     r"|Mutual\s+Funds|Real\s+Estate|Hedge\s+Funds"
                                     r"|Limited\s+Partnerships?\s+-\s+(?:Private\s+Equity/Venture\s+Capital"
-                                    r"|Real\s+Estate|Hedge)|Other|Fully\s+Benefit\s+Responsive\s+Contract",
+                                    r"|Real\s+Estate|Hedge)|Other|Fully\s+Benefit\s+Responsive\s+Contract"
+                                    # 2025 (2026-12-12): one ETF row, State Street SPDR S&P 1500.
+                                    r"|Exchange\s+Traded\s+Funds",
                       "category_asset_types": [
                           (r"^Cash", "Short-Term Investment Fund"), (r"^(?:Government\s+Securities|Bonds)$", "Bond"),
                           (r"^Mutual\s+Funds$", "Mutual Fund"), (r"^Real\s+Estate$", "Real Estate"),
                           (r"^Hedge\s+Funds$", "Hedge Fund"), (r"^Limited\s+Partnership", "Partnership Interest"),
-                          (r"Benefit\s+Responsive", "Insurance General Account")],
-                      "subtotal_cost_errata": {"Limited Partnership - Private Equity/Venture Capital": 25882.0}},
+                          (r"Benefit\s+Responsive", "Insurance General Account"),
+                          (r"^Exchange\s+Traded\s+Funds$", "ETF")],
+                      # 2024: Linsalata VI's cost printed "—" (subtotal $25,882 over rows);
+                      # 2025 prints it (25,883), so the errata only applies when needed.
+                      "subtotal_cost_errata": {"Limited Partnership - Private Equity/Venture Capital": 25882.0},
+                      # 2025 (2026-12-12): the PE subtotal $460,348,247 is $7,114.91 under its
+                      # rows; three rows print cents (1.99 / 1,069.03 / 7,103.89), PDF-checked p.44.
+                      "subtotal_value_errata": {"Limited Partnership - Private Equity/Venture Capital": -7114.91},
+                      # 2025: Fidelity omnibus cash and the Treasury futures print value only.
+                      "value_only_rows": True},
     # Highmark Retirement Plan: four BNY M1102 account reports, pp.169-288 (COMB
     # MGR, JRMC, SVH, WPAHS), after the Schedule SB attachments (2026-10-17).
     "453674900-333": {"name": "Highmark Retirement Plan", "layout": "gain_loss_totals",
@@ -3161,7 +3171,10 @@ _SHC_GRAND_RE = re.compile(r"^Total\s+\$\s*\d[\d,]*\s+\$?\s*\d[\d,]*$|^\d{1,3}(?
 # category_rate_totals (MassMutual Pension Plan, 2026-10-17). Last line of the
 # first page's column header; holdings start below it.
 _CRT_COLUMNS_RE = re.compile(r"^\(a\)\s+lessor\s+or\s+similar\s+party\s+or\s+maturity\s+value\s+"
-                             r"\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$", re.M)
+                             r"\(d\)\s+Cost\s+\(e\)\s+Current\s+Value$"
+                             # MassMutual 2025 splits it: "(a) (d) Cost (e) Current Value" over
+                             # "lessor or similar party or maturity value" (2026-12-12).
+                             r"|^lessor\s+or\s+similar\s+party\s+or\s+maturity\s+value$", re.M)
 _CRT_GRAND_RE = re.compile(r"^TOTAL\s+INVESTMENTS\s+\S+\s+\S+$", re.M)
 _CRT_FOOTER_RE = re.compile(r"^\*\s*DENOTES\s+PARTY-IN-INTEREST$|^See\s+accompanying\s+independent\s+auditors'\s+report$",
                             re.I)
@@ -8574,12 +8587,20 @@ def _parse_category_rate_totals(pdf_path: str, page_nums: List[int],
       subtotal_cost_errata: {heading: amount} a printed cost subtotal exceeds
         its rows' costs by, its value still tying; the grand total includes it
         (MassMutual's private equity subtotal, $25,882 over its rows, likely
-        CIREP V AIV's cost printed "—").
+        CIREP V AIV's cost printed "—"). Applied only when the section does not
+        tie without it (a later year may print the cost).
+      subtotal_value_errata: {heading: amount} same for value (rows minus
+        printed subtotal, e.g. rows printing cents), applied only when needed.
+      value_only_rows: a "<description> <category> <value>" row (no cost) is a
+        row with cost 0 (cash accounts, futures).
     Amounts print in whole dollars: half a dollar of rounding per row."""
     options = options or {}
     category_re = re.compile(r"^(.*?)\s+(" + options["categories"] + r")(?:\s+(.*))?$")
     category_types = options.get("category_asset_types", [])
     cost_errata = {k.lower(): v for k, v in options.get("subtotal_cost_errata", {}).items()}
+    value_errata = {k.lower(): v for k, v in options.get("subtotal_value_errata", {}).items()}
+    value_only = bool(options.get("value_only_rows"))
+    applied = {"cost": 0.0, "value": 0.0}
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -8603,11 +8624,18 @@ def _parse_category_rate_totals(pdf_path: str, page_nums: List[int],
     def close(heading: str, subtotal: List[float]) -> None:
         cost = sum(r["cost"] for r in open_rows)
         value = sum(r["value"] for r in open_rows)
+        tol = max(1.0, 0.5 * len(open_rows))
+        cost_diff, value_diff = cost - subtotal[0], value - subtotal[1]
+        # Errata apply only when the printed subtotal does not tie without them.
+        if abs(cost_diff) > tol and heading.lower() in cost_errata:
+            cost_diff += cost_errata[heading.lower()]
+            applied["cost"] += cost_errata[heading.lower()]
+        if abs(value_diff) > tol and heading.lower() in value_errata:
+            value_diff += value_errata[heading.lower()]
+            applied["value"] += value_errata[heading.lower()]
         section = {"heading": heading, "asset_type": "", "partial": False, "rows": len(open_rows),
                    "cost": cost, "value": value, "subtotal": subtotal,
-                   "cost_diff": cost + cost_errata.get(heading.lower(), 0.0) - subtotal[0],
-                   "value_diff": value - subtotal[1]}
-        tol = max(1.0, 0.5 * len(open_rows))
+                   "cost_diff": cost_diff, "value_diff": value_diff}
         section["reconciled"] = abs(section["cost_diff"]) <= tol and abs(section["value_diff"]) <= tol
         types = {r["row"]["asset_type"] for r in open_rows if r["row"]}
         if len(types) == 1:
@@ -8624,6 +8652,12 @@ def _parse_category_rate_totals(pdf_path: str, page_nums: List[int],
             if grand_total is not None:
                 break
             t = _trailing_nums(line, 2)
+            if t and value_only and category_re.match(line) and not category_re.match(t[0]):
+                t = None  # "<desc> <category> <value>": the "cost" was a description number
+            if not t and value_only:
+                t1 = _trailing_nums(line, 1)
+                if t1 and t1[0] and category_re.match(t1[0]) and not t1[0].startswith("TOTAL "):
+                    t = (t1[0], (0.0, t1[1][0]))
             if not t:
                 unparsed.append({"page_number": page_num, "line": line})
                 continue
@@ -8680,8 +8714,8 @@ def _parse_category_rate_totals(pdf_path: str, page_nums: List[int],
 
     tol = max(1.0, 0.5 * sum(s["rows"] for s in sections))
     grand_reconciled = False if unparsed or grand_total is None else (
-        abs(sum(s["cost"] for s in sections) + sum(cost_errata.values()) - grand_total[0]) <= tol
-        and abs(sum(s["value"] for s in sections) - grand_total[1]) <= tol)
+        abs(sum(s["cost"] for s in sections) + applied["cost"] - grand_total[0]) <= tol
+        and abs(sum(s["value"] for s in sections) + applied["value"] - grand_total[1]) <= tol)
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
 
