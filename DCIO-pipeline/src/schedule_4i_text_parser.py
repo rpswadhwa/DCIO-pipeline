@@ -1731,8 +1731,14 @@ PLAN_PARSERS = {
                       "start_heading": r"^Schedule\s+of\s+Assets\s+Held\s+for\s+Investment\s+Purposes$"},
     # Union Carbide Employees' Pension Plan 2025: Northern Trust's held schedule for
     # account UCEPP, from p.49 (2026-12-12).
+    # 2026-12-12: the "Value of Interest in Master Trusts" lines ("MFO DOW ... UNIT n") are the
+    # plan's units in the Dow Retirement Group Trust, carried in the CIT table as "DRGT ..." rows.
+    # Untyped, the name classifier sent Absolute Return ($198.6M) and Real Estate Core ($27.0M)
+    # to alternatives and the cross-table dedup then deleted the CIT copies (alt $569.5M vs
+    # Sch H cap $335.6M). Typed as trust units they stay out of alternatives.
     "131421730-001": {"name": "Union Carbide Employees' Pension Plan", "layout": "nt_held_regions",
-                      "start_heading": r"^Account\s+Name\s+UNION\s+CARBIDE\s+EMPLOYEES\s+PLAN$"},
+                      "start_heading": r"^Account\s+Name\s+UNION\s+CARBIDE\s+EMPLOYEES\s+PLAN$",
+                      "row_asset_types": [(r"^MFO\s+DOW\b", "Common/Collective Trust Fund")]},
     # Dow Retirement Group Trust - Opportunistic FI: the same Northern Trust
     # schedule, pp.5-6 of a 6-page filing (2026-10-16).
     "381285128-028": {"name": "Dow Retirement Group Trust - Opportunistic FI", "layout": "nt_held_regions",
