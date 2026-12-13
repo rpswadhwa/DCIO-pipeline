@@ -1346,6 +1346,19 @@ PLAN_PARSERS = {
                       "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
                       "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
                       "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
+    # Elliot Health System Pension Plan 2025: p.18, colon headings, bare "$<cost> $<value>" grand
+    # total; ties to $278,173,166. Its "Limited partnerships and limited liability companies"
+    # ($258.1M = cert JV) holds four collective funds (IR+M, SSGA NL; $242.8M, typed CIT per
+    # the CIT-table rule) beside the NHIT trust and the Arena LP (2026-12-12).
+    "020509911-001": {"name": "Elliot Health System Pension Plan", "layout": "typed_maturity_rate",
+                      "start_heading": r"^ELLIOT\s+HEALTH\s+SYSTEM\s+PENSION\s+PLAN$",
+                      "columns_re": r"^Identity\s+of\s+Issuer\s+Value\s+Cost\s+Value$",
+                      "colon_headings": True,
+                      "grand_re": r"^\$[\d,]+\s+\$[\d,]+$",
+                      "heading_asset_types": [(r"^Limited\s+partnerships\s+and\s+limited\s+liability\s+companies$", "")],
+                      "row_asset_types": [(r"Group\s+Annuity\s+Insurance\s+Contract", "Insurance General Account"),
+                                          (r"Collective\s+Fund\s+Class|\bNL\s+Fund\b", "Common/Collective Trust Fund"),
+                                          (r".", "Partnership Interest")]},
     # Unum Group Pension Plan 2025: pp.17-20, "<identity> <description> <cost> <value>" with the
     # description running onto lines after the amounts; ties to $945,104,732. Partnerships
     # $264.2M = cert JV, CCT $294.1M and 103-12 $180.8M = cert (2026-12-12).
