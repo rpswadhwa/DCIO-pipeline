@@ -1346,6 +1346,22 @@ PLAN_PARSERS = {
                       "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
                       "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
                       "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
+    # JM Family Associates' Retirement Plan 2025: pp.19-28 (Northern Trust), capital-letter
+    # headings, bare "$ <cost> $ <value>" subtotals, commingled names wrapping a line; ties to
+    # $902,553,933. Private equity $273.0M = cert JV, hedge funds $42.7M = cert other, mutual
+    # funds $337.2M vs cert $338.2M (2026-12-12).
+    "591390794-002": {"name": "JM Family Associates' Retirement Plan", "layout": "typed_maturity_rate",
+                      "start_heading": r"^JM\s+FAMILY\s+ASSOCIATES'$",
+                      "columns_re": r"^\(a\)\s+\(b\)\s+Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party"
+                                    r"\s+par,\s+or\s+maturity\s+value\s+\(d\)\s+Cost\s+\(e\)\s+Current\s+value$",
+                      "headings": r"^(?:COMMON\s+AND\s+PREFERRED\s+STOCKS|U\.S\.\s+GOVERNMENT\s+SECURITIES\s+AND\s+AGENCIES"
+                                  r"|MUTUAL\s+FUNDS|CORPORATE\s+DEBT\s+INSTRUMENTS|MUNICIPAL\s+BONDS|Commingled\s+Funds"
+                                  r"|HEDGE\s+FUNDS|PRIVATE\s+EQUITY\s+FUNDS)$",
+                      "skip_lines": r"^The\s+information\s+in\s+this\s+schedule\s+is\s+data\s+certified",
+                      "grand_re": r"^Total\s+investments\s+\$",
+                      "heading_asset_types": [(r"^COMMON\s+AND\s+PREFERRED\s+STOCKS$", "Common Stock"),
+                                              (r"^PRIVATE\s+EQUITY\s+FUNDS$", "Partnership Interest"),
+                                              (r"^Commingled\s+Funds$", "Common/Collective Trust Fund")]},
     # CNA Retirement Plan 2025: pp.15-19, "<CUSIP> <name> <par> <maturity> <rate> Par|Shares
     # <cost> <value>", sections named by their closing "TOTAL <name> $ <cost> $ <value>";
     # ties to $879,618,832; limited partnerships $290.7M = cert JV (2026-12-12).
