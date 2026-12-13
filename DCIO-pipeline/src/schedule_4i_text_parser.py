@@ -2581,6 +2581,14 @@ PLAN_PARSERS = {
     # GS PE IX, Pantheon) against cert JV $375M (2026-10-17).
     "136366355-001": {"name": "Merck & Co., Inc. Master Retirement Trust", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
+    # PSEG Master DB Retirement Trust 2025: State Street's M1102E report, pp.4-13 (pp.14-23
+    # reprint it at historical cost); ties to $4,714,761,140.45. Its PARTNERSHIP/JOINT
+    # VENTURE INTEREST ($256.9M = cert JV) is $256.2M "PSEG DB PRIME MONEY MARKET"
+    # (13,482.629 units), cash not an alt, so that one row is typed short-term; the CVC,
+    # TPG and Cerberus LPs ($0.65M) stay partnership interests (2026-12-12).
+    "223393752-001": {"name": "Public Service Enterprise Group Inc. Master Defined Benefit Retirement Trust",
+                      "layout": "soi_revalued_cost", "start_heading": r"^INTEREST-BEARING\s+CASH$",
+                      "row_asset_types": [(r"^PSEG\s+DB\s+PRIME\s+MONEY\s+MARKET$", "Short-Term Investment Fund")]},
     # BP Master Trust: the JPMorgan held schedule, pp.132-278 (2026-10-16).
     "361812780-300": {"name": "BP Master Trust for Employee Pension Plans", "layout": "jpm_held",
                       "start_heading": r"^NONINTEREST-BEARING\s+CASH$"},
@@ -4875,7 +4883,7 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
     if layout == "detail_report":
         return _parse_detail_report(pdf_path, page_nums)
     if layout == "soi_revalued_cost":
-        return _parse_soi_revalued_cost(pdf_path, page_nums)
+        return _parse_soi_revalued_cost(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "jpm_held":
         return _parse_jpm_held(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "jpm_fd406":
@@ -5151,9 +5159,13 @@ def _trailing_nums(line: str, n: int) -> Optional[tuple]:
     return " ".join(tokens[:-n]), [_num(t) for t in tokens[-n:]]
 
 
-def _parse_soi_revalued_cost(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
+def _parse_soi_revalued_cost(pdf_path: str, page_nums: List[int],
+                             options: Optional[Dict] = None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the soi_revalued_cost layout. The pages must
-    start at the first section heading so every section opens in range."""
+    start at the first section heading so every section opens in range.
+    options["row_asset_types"] ([(pattern, label)], matched on the row's first
+    description line) retypes single rows for that plan only (2026-12-12, PSEG)."""
+    row_types = [(re.compile(p, re.I), label) for p, label in (options or {}).get("row_asset_types", [])]
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -5224,7 +5236,11 @@ def _parse_soi_revalued_cost(pdf_path: str, page_nums: List[int]) -> Optional[Di
                     "page_number": page_num,
                     "row_id": len(mapped_rows) + 1,
                 }
-                if not current["asset_type"]:
+                row_type = next((label for rx, label in row_types if rx.search(title)), None)
+                if row_type:
+                    last_row["asset_type"] = row_type
+                    last_row["asset_type_source"] = "row"
+                elif not current["asset_type"]:
                     asset_type = detect_asset_type(f"{current['heading']} {title}")
                     last_row["asset_type"] = asset_type
                     last_row["asset_type_source"] = "row" if asset_type else "none"

@@ -30,3 +30,11 @@ def test_unum_tail_wrap_plan_only():
     # (2026-12-12) Unum 2025's names run on after the amounts; no other plan.
     assert [p for p, o in sp.PLAN_PARSERS.items() if o.get("tail_wrap")] == ["621598430-001"]
     assert sp.PLAN_PARSERS["621598430-001"].get("headings")
+
+
+def test_soi_row_asset_types_plan_only():
+    # (2026-12-12) PSEG's money-market pool printed under JV is retyped; no other soi plan.
+    soi = [p for p, o in sp.PLAN_PARSERS.items() if o.get("layout") == "soi_revalued_cost" and "row_asset_types" in o]
+    assert soi == ["223393752-001"]
+    (pat, label), = sp.PLAN_PARSERS["223393752-001"]["row_asset_types"]
+    assert re.search(pat, "PSEG DB PRIME MONEY MARKET", re.I) and label == "Short-Term Investment Fund"
