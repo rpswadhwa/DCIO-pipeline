@@ -33,7 +33,8 @@ def test_other_typed_maturity_rate_plans_unchanged():
                               "591390794-002",  # JM Family 2025 header (2026-12-12)
                               "621598430-001",  # Unum 2025 header (2026-12-12)
                               "020509911-001",  # Elliot Health 2025 header (2026-12-12)
-                                                     "530162882-001")]  # Washington Gas 2025 (2026-12-12)
+                                                     "530162882-001",  # Washington Gas 2025 (2026-12-12)
+                                                         "236262789-009")]  # Central PA Teamsters 2025 (2026-12-12)
     assert others and not any(o.get("columns_re") or o.get("x_tolerance") for o in others)
 
 

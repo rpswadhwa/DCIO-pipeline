@@ -1412,6 +1412,25 @@ PLAN_PARSERS = {
                       "skip_lines": r"^(?:INTEREST|FUNDS|SECURITIES):$|^Total\s+Investments\s+\(excluding\s+Interest-"
                                     r"|^bearing\s+Cash\)$",
                       "grand_re": r"^Total\s+Investments\s+\(Including\s+Interest-"},
+    # Central Pennsylvania Teamsters Retirement Income Plan 1987, 2025: pp.30-37, lowercase
+    # colon headings ("Limited partnership - real estate:"), "Total <category>" closings,
+    # several one-row sections without a Total line (Corbin LP, GCM foreign hedged FoF,
+    # CCT - STIF) and "Total investments $ <cost> $ <value>". Real-estate + private-equity
+    # LPs + Corbin LP = $173,084,477 = cert JV; the hedged fund of funds is typed Hedge
+    # Fund (outside cert JV) (2026-12-12).
+    "236262789-009": {"name": "Central Pennsylvania Teamsters Retirement Income Plan 1987",
+                      "layout": "typed_maturity_rate",
+                      "start_heading": r"^Central\s+Pennsylvania\s+Teamsters$",
+                      "columns_re": r"^Issuer,\s+Borrower\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par\s+or\s+Maturity\s+Value\s+Cost\s+Value$",
+                      "colon_headings": True,
+                      "skip_lines": r"^Shares/\s+Interest\s+Maturity$|^Type\s+Principal\s+Rate\s+Date$|^-\s*\d+\s*-$"
+                                    r"|^\*\s+A\s+party-in-interest",
+                      "grand_re": r"^Total\s+investments\s",
+                      "heading_asset_types": [
+                          (r"^Limited\s+partnerships?\b", "Partnership Interest"),
+                          (r"^Foreign\s+hedged\s+fund\s+of\s+funds$", "Hedge Fund"),
+                          (r"^Common\s+collective\s+trust", "Common/Collective Trust Fund"),
+                          (r"^103-12\s+investment\s+entities$", "103-12 Investment Entity")]},
     "621598430-001": {"name": "Unum Group Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Unum\s+Group\s+Pension\s+Plan$",
                       "columns_re": r"^\(a\)\s+Lessor\s+or\s+Similar\s+Party\s+Investment\s+Cost\s+Value$",
