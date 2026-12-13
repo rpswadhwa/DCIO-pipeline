@@ -1395,6 +1395,23 @@ PLAN_PARSERS = {
     # Unum Group Pension Plan 2025: pp.17-20, "<identity> <description> <cost> <value>" with the
     # description running onto lines after the amounts; ties to $945,104,732. Partnerships
     # $264.2M = cert JV, CCT $294.1M and 103-12 $180.8M = cert (2026-12-12).
+    # Washington Gas Light Company Employees' Pension Plan 2025: pp.31-33, "<name> <cost>
+    # <value>" rows under ALL-CAPS colon headings (two wrap: "PARTNERSHIP/JOINT VENTURE" /
+    # "INTEREST:"), name tails wrapped below the row ("08/15/24", "L.P", "(OVERSEAS)"),
+    # "Total <category>" closings and "Total Investments (Including Interest-bearing Cash)";
+    # words run together at the default x_tolerance. Rows are rounded to the dollar.
+    # Partnership/joint venture interest $317,669,225 = cert JV (2026-12-12).
+    "530162882-001": {"name": "Washington Gas Light Company Employees' Pension Plan",
+                      "layout": "typed_maturity_rate",
+                      "start_heading": r"^Washington\s+Gas\s+Light\s+Company\s+Employees'$",
+                      "columns_re": r"^\(a\)\s+Similar\s+Party\s+Par,\s+or\s+Maturity\s+Value\s+Cost\s+Value$",
+                      "headings": r"^(?:INTEREST-BEARING\s+CASH|US\s+GOVERNMENT\s+SECURITIES|POOLED\s+SEPARATE\s+ACCOUNT"
+                                  r"|PARTNERSHIP/JOINT\s+VENTURE(?:\s+INTEREST)?|103-12\s+INVESTMENT\s+ENTITIES"
+                                  r"|COMMON/COLLECTIVE\s+TRUST(?:S|\s+FUNDS)?|FIXED\s+INCOME\s+AND\s+OTHER(?:\s+SECURITIES)?)$",
+                      "tail_wrap": True, "x_tolerance": 1.5, "row_rounding": True,
+                      "skip_lines": r"^(?:INTEREST|FUNDS|SECURITIES):$|^Total\s+Investments\s+\(excluding\s+Interest-"
+                                    r"|^bearing\s+Cash\)$",
+                      "grand_re": r"^Total\s+Investments\s+\(Including\s+Interest-"},
     "621598430-001": {"name": "Unum Group Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Unum\s+Group\s+Pension\s+Plan$",
                       "columns_re": r"^\(a\)\s+Lessor\s+or\s+Similar\s+Party\s+Investment\s+Cost\s+Value$",
