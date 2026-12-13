@@ -1,0 +1,26 @@
+"""(2026-12-12) CNA Retirement Plan 2025 (typed_maturity_rate, closing_names):
+its closing "TOTAL <name> $ <cost> $ <value>" prints no par, and the par /
+maturity / rate / unit columns after each name are cut (name_tail)."""
+import re
+import src.schedule_4i_text_parser as sp
+
+PID = "362114545-001"
+OPTS = sp.PLAN_PARSERS[PID]
+
+
+def test_options_plan_only():
+    assert [p for p, o in sp.PLAN_PARSERS.items() if "closing_amounts" in o] == [PID]
+    assert [p for p, o in sp.PLAN_PARSERS.items() if "name_tail" in o] == [PID]
+
+
+def test_name_tail():
+    cut = lambda s: re.sub(OPTS["name_tail"], "", s)
+    assert cut("AbbVie Inc. 2,000,000 5/14/2045 4.70 Par") == "AbbVie Inc."
+    assert cut("ACG HOLDINGS INC COM (RSTD) 20 N/A N/A Shares") == "ACG HOLDINGS INC COM (RSTD)"
+    assert cut("GOLDENTREE STRUCTURED PRODUCTS OPPS 2013 N/A N/A N/A") == "GOLDENTREE STRUCTURED PRODUCTS OPPS 2013"
+    assert cut("BBCMS Mortgage Trust 2017-C1 4,783,171 2/17/2050 1.04 Par") == "BBCMS Mortgage Trust 2017-C1"
+
+
+def test_start_and_columns():
+    assert re.match(OPTS["start_heading"], "CNA RETIREMENT PLAN", re.I)
+    assert re.match(OPTS["columns_re"], "CUSIP Description Amount Maturity Rate Par/Shares Cost Current Value", re.I)

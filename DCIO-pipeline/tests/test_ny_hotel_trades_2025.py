@@ -28,7 +28,8 @@ def test_other_typed_maturity_rate_plans_unchanged():
                               "586101602-001",  # UFCW 2025 header comma (2026-12-12)
                               "160538020-002",  # M&T 2025 header (2026-12-12)
                               "116166763-001",  # PACE 2025 header (2026-12-12)
-                              "226074414-001")]  # UFCW Local 1262 2025 header (2026-12-12)
+                              "226074414-001",  # UFCW Local 1262 2025 header (2026-12-12)
+                              "362114545-001")]  # CNA 2025 CUSIP header (2026-12-12)
     assert others and not any(o.get("columns_re") or o.get("x_tolerance") for o in others)
 
 

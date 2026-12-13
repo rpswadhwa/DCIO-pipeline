@@ -1346,6 +1346,16 @@ PLAN_PARSERS = {
                       "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
                       "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
                       "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
+    # CNA Retirement Plan 2025: pp.15-19, "<CUSIP> <name> <par> <maturity> <rate> Par|Shares
+    # <cost> <value>", sections named by their closing "TOTAL <name> $ <cost> $ <value>";
+    # ties to $879,618,832; limited partnerships $290.7M = cert JV (2026-12-12).
+    "362114545-001": {"name": "CNA Retirement Plan", "layout": "typed_maturity_rate",
+                      "start_heading": r"^CNA\s+RETIREMENT\s+PLAN$",
+                      "columns_re": r"^CUSIP\s+Description\s+Amount\s+Maturity\s+Rate\s+Par/Shares\s+Cost\s+Current\s+Value$",
+                      "closing_names": True, "closing_amounts": 2, "leading_id": True,
+                      "name_tail": r"\s+(?:[\d,.]+|N/A)\s+(?:\d{1,2}/\d{1,2}/\d{4}|N/A)\s+(?:\d+\.\d+|N/A)(?:\s+(?:Par|Shares))?$",
+                      "heading_asset_types": [(r"^FIXED\s+MATURITY\s+SECURITIES$", "Bond"),
+                                              (r"^EQUITIES$", "Common Stock")]},
     # UFCW Local 1262 and Employers Pension Fund 2025: pp.25-35, "Heading:" sections that
     # wrap and carry over as "(continued):"; all sections and the grand total tie
     # ($1,057,888,041). CIT 203.8 and 103-12 47.7 = cert; LP 336.4 vs cert JV 292.5 + other 45.4
@@ -7285,6 +7295,8 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
       closing_names: no headings; rows open a section that its
         "TOTAL <name> <par> <cost> <value>" names and types, and the grand
         total may print a value only (Pentegra Defined Benefit Plan).
+      closing_amounts: under closing_names, 2 when the closing
+        "TOTAL <name> <cost> <value>" prints no par (CNA 2025, 2026-12-12).
       value_only_grand: the grand total prints a value only (Building Service
         32BJ's "TOTAL INVESTMENTS $ <value>").
       subtotal_cost_errata: {heading: amount} the filer's printed cost
@@ -7311,6 +7323,10 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
       leading_id: every row's name starts with its CUSIP or SEDOL, which
         fills asset_identifier; the name is the rest of the line before the
         amounts (Factory Mutual, 2026-10-17).
+      name_tail: under leading_id, pattern of the par / maturity / rate /
+        unit columns printed after the name, cut from it; a leading "*" mark
+        is dropped and an id with no letter or digit ("---") left blank
+        (CNA 2025, 2026-12-12).
       leading_party: pattern of the custodian a row's identity column names;
         the name is the description after it (Operating Engineers' Local 324:
         "BNY MELLON <fund> <cost> <value>", 2026-10-20).
@@ -7337,6 +7353,7 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
     colon_headings = options.get("colon_headings", False)
     bare_re = re.compile(options["bare_headings"], re.I) if options.get("bare_headings") else None
     closing_names = options.get("closing_names", False)
+    closing_amounts = options.get("closing_amounts", 3)
     missing = {k.lower(): v for k, v in options.get("missing_rows", {}).items()}
     cost_errata = {k.lower(): v for k, v in options.get("subtotal_cost_errata", {}).items()}
     headings_re = re.compile(options["headings"], re.I) if options.get("headings") else None
@@ -7349,6 +7366,7 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
     skip_re = re.compile(options["skip_lines"]) if options.get("skip_lines") else None
     join_re = re.compile(options["join_next"]) if options.get("join_next") else None
     party_re = re.compile(options["leading_party"]) if options.get("leading_party") else None
+    name_tail_re = re.compile(options["name_tail"]) if options.get("name_tail") else None
     held = None   # join_next: the line wrapping onto this one
 
     def scaled(x: Optional[float]) -> Optional[float]:
@@ -7439,8 +7457,11 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
                 continue
             m = _TMR_SUBTOTAL_RE.match(clean)
             if m and closing_names:
-                t = _trailing_nums(m.group(1), 4)
-                if t and t[1][2] == 0:
+                t = _trailing_nums(m.group(1), 4) if closing_amounts == 3 else None
+                if closing_amounts == 2:
+                    t = _trailing_nums(m.group(1), 2)
+                    t = t and (t[0], [0.0] + t[1])
+                elif t and t[1][2] == 0:
                     # Pentegra's fund total prints a stray 0 before its value.
                     t = (t[0], [t[1][0], t[1][1], t[1][3]])
                 else:
@@ -7593,6 +7614,10 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
                 name, rest = current["heading"], ["", ""]
             elif options.get("leading_id"):
                 ident, name = (title.split(None, 1) + [""])[:2]
+                if name_tail_re:
+                    ident, name = (re.sub(r"^\*+\s*", "", title).split(None, 1) + [""])[:2]
+                    name = name_tail_re.sub("", name).strip()
+                    ident = ident if re.search(r"[A-Za-z0-9]", ident) else ""
                 rest = ["", ""]
             elif party_re and party_re.match(title):
                 name, rest = title[party_re.match(title).end():].strip(), ["", ""]
