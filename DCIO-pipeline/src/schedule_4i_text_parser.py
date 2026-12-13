@@ -772,6 +772,20 @@ Pension Trust Fund for Northern California (ack 20260615210612NAL0000516034003,
 pp.31-32): limited partnerships $783,851,196 = its certified JV; grand total
 $6,501,995,062.
 
+A fifty-eighth layout, "shares_value_cost" (2026-12-12), repeats the plan name,
+"SCHEDULE H, LINE 4i - SCHEDULE OF ASSETS (HELD AT END OF YEAR)" and a two-line
+column header "No. of Fair" / "Shares <section> Value Cost" on every page, the
+section named inside the header ("Partnerships (Continued)" on a carried-over
+page). Rows are "<shares|-> <name> [$] <value> [$] <cost>" -- value before cost;
+an amount-less line is the next section's heading; "TOTALS - <SECTION> $ <value>
+$ <cost>" closes it; "Forward"/"Forwarded" carry lines are skipped. Digits split
+by padding ("2 ,258,708", "2 25,632", "$ 3 ,078,984", "( 29)") are rejoined. No
+grand total is printed: a row after the last TOTALS line (no shares) is its own
+one-row section. The registry's heading_asset_types type the sections. First seen
+on Airconditioning and Refrigeration Industry Retirement Trust Fund (ack
+20261013194110NAL0005476144001, pp.23-25): partnerships, hedge funds and private
+equity partnerships $130,241,163 = its certified JV.
+
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
 numbers change. run_pipeline.py resolves each PDF's ack_id to a plan_id via
@@ -2180,6 +2194,19 @@ PLAN_PARSERS = {
     # are hedge funds (Blackwell = DUMAC's own vehicles), those under private
     # capital and real assets are JV. Bridgewater prints a share count
     # instead of "**" (2026-10-16).
+    # Airconditioning and Refrigeration Industry Retirement Trust Fund 2025: pp.23-25 (reprinted
+    # pp.50-52, first copy only); partnerships $108.05M + hedge funds $12.54M + private equity
+    # partnerships $9.65M = cert JV $130.24M (2026-12-12).
+    "956035386-001": {"name": "Airconditioning and Refrigeration Industry Retirement Trust Fund",
+                      "layout": "shares_value_cost",
+                      "skip": r"^All\s+Portfolios$",
+                      "start_heading": r"^AIRCONDITIONING\s+AND\s+REFRIGERATION\s+INDUSTRY",
+                      "heading_asset_types": [
+                          (r"^Common/Collective\s+Trusts?$|^Commingled\s+Funds?$", "Common/Collective Trust Fund"),
+                          (r"^103-12\s+Investment\s+Entit", "103-12 Investment Entity"),
+                          (r"^Partnerships$|^Hedge\s+Funds$|^Private\s+Equity\s+Partnerships$", "Partnership Interest"),
+                          (r"^Mutual\s+Funds?$", "Mutual Fund"),
+                          (r"^Temporary\s+Cash", "Short-Term Investment Fund")]},
     "560532129-002": {"name": "Employees' Retirement Plan of Duke University", "layout": "leading_shares",
                       "start_heading": r"^Short-term\s+investments$",
                       "fund_types": [(r"^Hedged\s+strategies$", "Hedge Fund"),
@@ -2832,6 +2859,12 @@ _FCV_TOTAL_RE = re.compile(r"^Total\s+investments\b|^Total\s+assets\s+held\s+at\
                            # Salt River Project 2025 (2026-12-12).
                            r"|^SRP\s+Employees'\s+Retirement\s+Plan\s+Total\s+Investments\b", re.I | re.M)
 # Koch prints no total; its list ends at the page before the next schedule.
+# shares_value_cost (Airconditioning and Refrigeration Industry Retirement Trust Fund, 2026-12-12).
+_SVC_TITLE_RE = re.compile(r"SCHEDULE\s+H,\s+LINE\s+4i\s+-\s+SCHEDULE\s+OF\s+ASSETS", re.I)
+_SVC_COLUMNS_RE = re.compile(r"^No\.\s+of\s+Fair$", re.M)
+_SVC_SECTION_RE = re.compile(r"^Shares\s+(.+?)(\s+\(Continued\))?\s+Value\s+Cost$")
+_SVC_TOTAL_RE = re.compile(r"^TOTALS\s+-\s+(.+)$", re.I)
+_SVC_CARRY_RE = re.compile(r"^Forward(?:ed)?$", re.I)
 _FCV_NEXT_SCHEDULE_RE = re.compile(r"Schedule\s+of\s+Assets\s+\(Acquired\s+and\s+Disposed", re.I)
 # Page number "- 27 -" and the party-in-interest legend.
 _FCV_SKIP_RE = re.compile(r"^-\s*\d+\s*-$|^\*\s*Party-in-interest$", re.I)
@@ -4273,6 +4306,20 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                         if m and m.group(1) == m.group(2):
                             return run
         return []
+    if layout == "shares_value_cost":
+        # Title and "No. of Fair" on every page: the run of such pages from start_heading's page.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_SVC_TITLE_RE.search(text) and _SVC_COLUMNS_RE.search(text)):
+                    if start is not None:
+                        return run
+                    continue
+                if start is None and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    run.append(page_num)
+        return run
     if layout == "issuer_dollar_totals":
         # Title and columns on every page: the run of such pages from start_heading's page.
         with pdfplumber.open(pdf_path) as pdf:
@@ -4804,6 +4851,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_described_categories(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "nt_cusip_columns":
         return _parse_nt_cusip_columns(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "shares_value_cost":
+        return _parse_shares_value_cost(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "leading_shares":
         return _parse_leading_shares(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "issuer_shares_category":
@@ -8596,6 +8645,127 @@ def _parse_leading_shares(pdf_path: str, page_nums: List[int], options: Dict) ->
         abs(sum(s["value"] for s in sections) - grand_total[1]) <= max(1.0, float(sum(s["rows"] for s in sections))))
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
+
+
+def _svc_join(line: str) -> str:
+    """Rejoin shares_value_cost's padding-split digits: a leading "2 25,632" or
+    "2 ,258,708" share count, "$ 3 ,078,984" amounts and "( 29)"."""
+    line = re.sub(r"^(\d) (\d{1,3}(?:,\d{3})*(?:\.\d+)?)(?=\s)", r"\1\2", line)
+    line = re.sub(r"(?<!\S)(\d) ,(\d{3})", r"\1,\2", line)
+    return re.sub(r"\(\s+", "(", line)
+
+
+def _parse_shares_value_cost(pdf_path: str, page_nums: List[int], options: Dict) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the shares_value_cost layout (see the module
+    docstring). heading_asset_types ([(pattern, label)]) type the sections."""
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        bodies = {}
+        for page_num in page_nums:
+            if not 1 <= page_num <= len(pdf.pages):
+                return None
+            text = pdf.pages[page_num - 1].extract_text() or ""
+            if not (_SVC_TITLE_RE.search(text) and _SVC_COLUMNS_RE.search(text)):
+                return None
+            lines = [l.strip() for l in text.splitlines()]
+            start = next(i + 1 for i, l in enumerate(lines) if _SVC_COLUMNS_RE.match(l))
+            bodies[page_num] = [_svc_join(l) for l in lines[start:] if l and not re.match(r"^\d{1,3}$", l)]
+
+    heading_types = options.get("heading_asset_types", [])
+    # options["skip"]: plan-only sub-label lines to drop (Aircond's "All Portfolios").
+    skip_re = re.compile(options["skip"], re.I) if options.get("skip") else None
+
+    def open_section(heading):
+        label = next((lb for pattern, lb in heading_types if re.search(pattern, heading, re.I)), "")
+        sec = {"heading": heading, "asset_type": label, "partial": False,
+               "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None}
+        sections.append(sec)
+        return sec
+
+    sections, unparsed, pages = [], [], []
+    current = None
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if skip_re and skip_re.match(line):
+                continue
+            m = _SVC_SECTION_RE.match(line)
+            if m:
+                if not (m.group(2) and current is not None and current["heading"].lower() == m.group(1).lower()):
+                    current = open_section(m.group(1))
+                continue
+            toks = [t for t in line.split() if t != "$"]
+            if len(toks) < 2 or not (_NUM_RE.match(toks[-1]) and _NUM_RE.match(toks[-2])):
+                # An amount-less line heads the next section unless a heading was just opened.
+                if current is None or current["rows"] or current["subtotal"] is not None:
+                    current = open_section(line)
+                else:
+                    unparsed.append({"page_number": page_num, "line": line})
+                continue
+            value, cost = _num(toks[-2]), _num(toks[-1])
+            words = toks[:-2]
+            name = " ".join(words)
+            if _SVC_CARRY_RE.match(name):
+                continue
+            total = _SVC_TOTAL_RE.match(name)
+            if total:
+                if current is not None and current["subtotal"] is None and \
+                        total.group(1).lower() == current["heading"].lower():
+                    current["subtotal"] = [cost, value]
+                else:
+                    unparsed.append({"page_number": page_num, "line": line})
+                continue
+            shares = None
+            if words and (_NUM_RE.match(words[0])) and len(words) > 1:
+                shares = _num(words[0])
+                words = words[1:]
+            elif current is None or current["subtotal"] is not None:
+                # After the last TOTALS line: a one-row section of its own ("Building Corporation").
+                current = open_section(name)
+            title = " ".join(words)
+            current["rows"] += 1
+            current["cost"] += cost or 0.0
+            current["value"] += value or 0.0
+            if not value:
+                continue
+            asset_type, source = current["asset_type"], "heading"
+            if not asset_type:
+                asset_type = detect_asset_type(title)
+                source = "row" if asset_type else "none"
+            mapped_rows.append({
+                "issuer_name": "",
+                "investment_description": title,
+                "asset_type": asset_type,
+                "asset_type_source": source,
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": _fmt(shares),
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": current["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+
+    for section in sections:
+        sub = section["subtotal"]
+        section["cost_diff"] = None if sub is None else section["cost"] - sub[0]
+        section["value_diff"] = None if sub is None else section["value"] - sub[1]
+        if sub is None:
+            # Only the closing one-row section prints no TOTALS line.
+            section["reconciled"] = None if section["rows"] == 1 and section is sections[-1] else False
+        else:
+            section["reconciled"] = abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= 1.0
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": None,
+            "grand_reconciled": False if unparsed else None}
 
 
 def _parse_issuer_shares_category(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:

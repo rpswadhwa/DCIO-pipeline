@@ -43,3 +43,11 @@ def test_soi_row_asset_types_plan_only():
 def test_visteon_stop_without_header_plan_only():
     # (2026-12-12) Visteon's one-page list has a bare grand total; the 4j pages follow.
     assert [p for p, o in sp.PLAN_PARSERS.items() if o.get("stop_without_header")] == ["383519512-003"]
+
+
+def test_shares_value_cost_plan_only():
+    # (2026-12-12) Aircond's "<shares> <name> <value> <cost>" layout: one plan, its sections typed.
+    assert [p for p, o in sp.PLAN_PARSERS.items() if o.get("layout") == "shares_value_cost"] == ["956035386-001"]
+    assert sp._svc_join("2 ,258,708 Fund A $ 3 ,078,984 $ ( 29)") == "2,258,708 Fund A $ 3,078,984 $ (29)"
+    m = sp._SVC_SECTION_RE.match("Shares Partnerships (Continued) Value Cost")
+    assert m.group(1) == "Partnerships" and m.group(2)
