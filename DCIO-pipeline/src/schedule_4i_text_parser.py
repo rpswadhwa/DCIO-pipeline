@@ -1251,6 +1251,25 @@ PLAN_PARSERS = {
     # though printed "MUTUAL FUND"; securities with "LP" in the issuer stay bonds/loans;
     # "SELF MANAGED FUND OHIO EDISON" ($1.74B, cost 0) is not a private fund; the
     # insurance contracts are general-account contracts.
+    # Visteon Pension Plan 2025: one page (p.22), "<name> <type label> <cost> <value>", bare
+    # "$ <cost> $ <value>" grand total; ties to $413,195,347. Its "Limited Partnership/Hedge
+    # Fund" rows ($364.8M vs cert JV $361.4M) are mostly the four Willis Towers Watson group
+    # trust funds ($323.6M, CITs per the CIT-table rule) and the Northern Trust short-term
+    # fund ($16.8M); the Axcelus row is a life-insurance contract ($14.2M). Libremax, Broad
+    # Peak, Gaticule, CMO and the PIMCO OTC receivable stay partnership interests (2026-12-12).
+    "383519512-003": {"name": "Visteon Pension Plan", "layout": "flat_cost_value",
+                      "start_heading": r"^Visteon\s+Pension\s+Plan$",
+                      "bare_grand": True, "stop_without_header": True,
+                      "row_asset_types": [
+                          (r"Life\s+Assurance\s+Company\s+Liability\s+Driven\s+Investment$", "Insurance General Account"),
+                          (r"Willis\s+Towers\s+Watson|Common\s+Collective\s+Trust$|Liability\s+Driven\s+Investment$",
+                           "Common/Collective Trust Fund"),
+                          (r"Short\s+Term\s+Investment\s+Fund\s+Limited\s+Partnership/Hedge\s+Fund$", "Short-Term Investment Fund"),
+                          (r"Life\s+Insurance\s+Company\s+Limited\s+Partnership/Hedge\s+Fund$", "Insurance General Account"),
+                          (r"Limited\s+Partnership/Hedge\s+Fund$", "Partnership Interest"),
+                          (r"Money\s+Market\s+Fund\s+Mutual\s+Fund$", "Short-Term Investment Fund"),
+                          (r"Common\s+Stock$", "Common Stock"),
+                          (r"^Interest-bearing\s+Cash\s+Interest-bearing\s+Cash$", "Interest-Bearing Cash")]},
     "860053220-335": {"name": "Salt River Project Employees' Retirement Plan", "layout": "flat_cost_value",
                       "start_heading": r"^Salt\s+River\s+Project\s+Employees'\s+Retirement\s+Plan$",
                       # Page numbers print alone under the list (2026-12-12).
@@ -2794,6 +2813,9 @@ _FCV_HEADER_RE = re.compile(r"^Security\s+Name,\s+Maturity\s+Date,\s+and\s+Rate\
                             r"|^IDENTITY\s+OF\s+ISSUER\s+AND\s+DESCRIPTION\s+OF\s+INVESTMENT\s+COST\s+CURRENT\s+VALUE$"
                             # Jones Day Defined Benefit Master Trust 2025 (2026-12-12).
                             r"|^CUSIP\s+IDENTITY\s+OF\s+ISSUE,\s+BORROWER,\s+LESSOR\s+OR\s+SIMILAR\s+PARTY\s+COST\s+CURRENT\s+VALUE$"
+                            # Visteon Pension Plan 2025 (2026-12-12).
+                            r"|^\(a\)\s+\(b\)\s+Identity\s+of\s+issue,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+"
+                            r"maturity\s+value\s+\(d\)\s+Cost\s+value$"
                             # Salt River Project Employees' Retirement Plan 2025, "lesssor" as printed (2026-12-12).
                             + _SRP_HEADER,
                             re.M)
@@ -4235,9 +4257,10 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if layout == "flat_cost_value" and page_num > start and _FCV_NEXT_SCHEDULE_RE.search(text):
                         return run
                     # running_totals plans print no total line; the run ends at
-                    # the first page without the column header.
+                    # the first page without the column header. So does a
+                    # stop_without_header plan's (Visteon 2025's bare grand total, 2026-12-12).
                     if (layout == "flat_cost_value" and page_num > start and not header_re.search(text)
-                            and any(o.get("running_totals") for o in PLAN_PARSERS.values()
+                            and any(o.get("running_totals") or o.get("stop_without_header") for o in PLAN_PARSERS.values()
                                     if o.get("layout") == layout and o.get("start_heading") == start_heading)):
                         return run
                     run.append(page_num)

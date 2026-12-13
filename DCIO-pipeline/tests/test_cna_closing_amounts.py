@@ -38,3 +38,8 @@ def test_soi_row_asset_types_plan_only():
     assert soi == ["223393752-001"]
     (pat, label), = sp.PLAN_PARSERS["223393752-001"]["row_asset_types"]
     assert re.search(pat, "PSEG DB PRIME MONEY MARKET", re.I) and label == "Short-Term Investment Fund"
+
+
+def test_visteon_stop_without_header_plan_only():
+    # (2026-12-12) Visteon's one-page list has a bare grand total; the 4j pages follow.
+    assert [p for p, o in sp.PLAN_PARSERS.items() if o.get("stop_without_header")] == ["383519512-003"]
