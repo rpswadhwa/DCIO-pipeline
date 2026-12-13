@@ -2627,6 +2627,15 @@ PLAN_PARSERS = {
     # GS PE IX, Pantheon) against cert JV $375M (2026-10-17).
     "136366355-001": {"name": "Merck & Co., Inc. Master Retirement Trust", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
+    # Eaton Corporation Master Retirement Trust 2025: State Street's M1102E report, pp.2-66;
+    # ties to $2,534,729,200.73. PARTNERSHIP/JOINT VENTURE INTEREST is 23 LPs ($301.4M); the
+    # "EATON MASTER TR PRETIUM SFR III" single-family-rental fund ($21.3M) is printed under
+    # OTHER INVESTMENTS and is retyped a partnership interest; West St Strategic Solutions
+    # and Ares Senior Direct Lending II stay where printed, under COMMON/COLLECTIVE TRUST
+    # (2026-12-12). Cert JV $336.3M.
+    "476268243-001": {"name": "Eaton Corporation Master Retirement Trust",
+                      "layout": "soi_revalued_cost", "start_heading": r"^INTEREST-BEARING\s+CASH$",
+                      "row_asset_types": [(r"^EATON\s+MASTER\s+TR\s+PRETIUM\s+SFR\b", "Partnership Interest")]},
     # PSEG Master DB Retirement Trust 2025: State Street's M1102E report, pp.4-13 (pp.14-23
     # reprint it at historical cost); ties to $4,714,761,140.45. Its PARTNERSHIP/JOINT
     # VENTURE INTEREST ($256.9M = cert JV) is $256.2M "PSEG DB PRIME MONEY MARKET"
