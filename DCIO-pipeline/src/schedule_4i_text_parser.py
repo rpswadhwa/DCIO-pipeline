@@ -1430,7 +1430,11 @@ PLAN_PARSERS = {
                           (r"^Limited\s+partnerships?\b", "Partnership Interest"),
                           (r"^Foreign\s+hedged\s+fund\s+of\s+funds$", "Hedge Fund"),
                           (r"^Common\s+collective\s+trust", "Common/Collective Trust Fund"),
-                          (r"^103-12\s+investment\s+entities$", "103-12 Investment Entity")]},
+                          (r"^103-12\s+investment\s+entities$", "103-12 Investment Entity"),
+                          # untyped sections went to name rules: 29 corporate bonds landed in
+                          # the MF table and a municipal revenue bond in alt (2026-12-13).
+                          (r"^(?:Municipal|Corporate)\s+obligations$", "Bond"),
+                          (r"^Asset-backed\s+securities$", "Bond")]},
     "621598430-001": {"name": "Unum Group Pension Plan", "layout": "typed_maturity_rate",
                       "start_heading": r"^Unum\s+Group\s+Pension\s+Plan$",
                       "columns_re": r"^\(a\)\s+Lessor\s+or\s+Similar\s+Party\s+Investment\s+Cost\s+Value$",
@@ -2137,8 +2141,14 @@ PLAN_PARSERS = {
     "136043636-001": {"name": "Bert Bell/Pete Rozelle NFL Player Retirement Plan", "layout": "soi_revalued_cost",
                       "start_heading": r"^INTEREST-BEARING\s+CASH$"},
     # Dominion Energy DB Master Trust: the whole schedule, pp.21-110 (2026-10-16).
+    # Dominion 2025 (2026-12-13): the NT ACWI ex-US index fund printed under PARTNERSHIP/JOINT
+    # VENTURE INTEREST is a collective trust ($218.0M -> CIT table); Jain Global (two rows,
+    # $214.0M, printed under 103-12 INVESTMENT ENTITIES) is a multi-strategy hedge fund that
+    # no brand rule routes, so it is typed Hedge Fund here. PDF-checked, this plan only.
     "256263994-047": {"name": "Dominion Energy, Inc. Defined Benefit Master Trust", "layout": "soi_revalued_cost",
-                      "start_heading": r"^INTEREST-BEARING\s+CASH$"},
+                      "start_heading": r"^INTEREST-BEARING\s+CASH$",
+                      "row_asset_types": [(r"^MFB\s+NT\s+COLLECTIVE\b", "Common/Collective Trust Fund"),
+                                          (r"^JAIN\s+GLOBAL\b", "Hedge Fund")]},
     # International Paper pension account: the whole composite, pp.26-244 (2026-10-16).
     # 2025 prints an EFAST banner line "THE INTERNATIONAL PAPER CO RETIREMENT PLAN
     # PENSION ACCOUNT PN213 ..." first on every page; pp.27-315 then reconcile,
