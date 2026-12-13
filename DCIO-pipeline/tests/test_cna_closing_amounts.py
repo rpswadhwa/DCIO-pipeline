@@ -24,3 +24,9 @@ def test_name_tail():
 def test_start_and_columns():
     assert re.match(OPTS["start_heading"], "CNA RETIREMENT PLAN", re.I)
     assert re.match(OPTS["columns_re"], "CUSIP Description Amount Maturity Rate Par/Shares Cost Current Value", re.I)
+
+
+def test_unum_tail_wrap_plan_only():
+    # (2026-12-12) Unum 2025's names run on after the amounts; no other plan.
+    assert [p for p, o in sp.PLAN_PARSERS.items() if o.get("tail_wrap")] == ["621598430-001"]
+    assert sp.PLAN_PARSERS["621598430-001"].get("headings")

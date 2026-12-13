@@ -1346,6 +1346,17 @@ PLAN_PARSERS = {
                       "start_heading": r"^PACE\s+INDUSTRY\s+UNION-MANAGEMENT\s+PENSION\s+FUND$",
                       "columns_re": r"^or\s+similar\s+party\s+maturity\s+value\s+Cost\s+value$",
                       "heading_asset_types": [(r"^Collective\s+trust\s+funds", "Common/Collective Trust Fund")]},
+    # Unum Group Pension Plan 2025: pp.17-20, "<identity> <description> <cost> <value>" with the
+    # description running onto lines after the amounts; ties to $945,104,732. Partnerships
+    # $264.2M = cert JV, CCT $294.1M and 103-12 $180.8M = cert (2026-12-12).
+    "621598430-001": {"name": "Unum Group Pension Plan", "layout": "typed_maturity_rate",
+                      "start_heading": r"^Unum\s+Group\s+Pension\s+Plan$",
+                      "columns_re": r"^\(a\)\s+Lessor\s+or\s+Similar\s+Party\s+Investment\s+Cost\s+Value$",
+                      "headings": r"^(?:U\.\s*S\.\s+GOVERNMENT\s+SECURITIES|CORPORATE\s+STOCK\s+-\s+COMMON"
+                                  r"|PARTNERSHIP\s+and\s+JOINT\s+VENTURE\s+INTEREST|OTHER\s+INVESTMENTS"
+                                  r"|COMMON/COLLECTIVE\s+TRUST|103-12\s+INVESTMENT\s+ENTITIES|REPURCHASE\s+AGREEMENTS)$",
+                      "tail_wrap": True,
+                      "heading_asset_types": [(r"^OTHER\s+INVESTMENTS$", "Derivative")]},
     # JM Family Associates' Retirement Plan 2025: pp.19-28 (Northern Trust), capital-letter
     # headings, bare "$ <cost> $ <value>" subtotals, commingled names wrapping a line; ties to
     # $902,553,933. Private equity $273.0M = cert JV, hedge funds $42.7M = cert other, mutual
@@ -7296,6 +7307,10 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
         amounts is the first line of a wrapped name, and a "Total ..." line is
         a subtotal only when it totals a heading (Directors Guild, whose rows
         include "TOTAL FINA ELF CAP").
+      tail_wrap: under headings, an amount-less line that is not a heading
+        continues the name of the row above it, the amounts printing on the
+        row's first line, and the name is the whole line before the amounts,
+        identity and description columns both (Unum 2025, 2026-12-12).
       bare_heading_total: a section may close with "<heading> <cost> <value>",
         no "Total" (Directors Guild's Interest-Bearing Cash).
       missing_rows: {heading: [cost, value]} of a row the filer's printout lost
@@ -7383,6 +7398,7 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
     join_re = re.compile(options["join_next"]) if options.get("join_next") else None
     party_re = re.compile(options["leading_party"]) if options.get("leading_party") else None
     name_tail_re = re.compile(options["name_tail"]) if options.get("name_tail") else None
+    tail_wrap = options.get("tail_wrap", False) and headings_re is not None
     held = None   # join_next: the line wrapping onto this one
 
     def scaled(x: Optional[float]) -> Optional[float]:
@@ -7451,6 +7467,9 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
                 line, held = f"{held} {line}", None
             # Les Schwab prints a negative cost as "( 2,365,804)".
             clean = re.sub(r"\(\s+(?=\d)", "(", " ".join(tok for tok in line.split() if tok != "$"))
+            if tail_wrap:
+                # Unum prints "$—" and "$(179,531)", the "$" attached.
+                clean = re.sub(r"(?<!\S)\$(?=\S)", "", clean)
             if colon_headings:
                 if pending is not None and pending.startswith("Total "):
                     # A wrapped subtotal label.
@@ -7520,6 +7539,15 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
             if wrapped_re and wrapped_re.search(clean) and not _trailing_nums(clean, 1):
                 pending = wrapped_re.sub("", clean).strip()
                 continue
+            if tail_wrap:
+                # Unum: a line not ending in two amounts, nor a heading or total, is
+                # the row above's name running on.
+                if (not _trailing_nums(clean, 2) and not _TMR_SUBTOTAL_RE.match(clean)
+                        and not headings_re.match(line.rstrip(":"))):
+                    if mapped_rows:
+                        last = mapped_rows[-1]
+                        last["investment_description"] = f"{last['investment_description']} {clean.lstrip('* ')}".strip()
+                    continue
             if headings_re and not _trailing_nums(clean, 1):
                 base = re.sub(r"\s*(?:\(continued\)|-\s+continued)$", "", line, flags=re.I).rstrip(":")
                 if not headings_re.match(base):
@@ -7637,6 +7665,9 @@ def _parse_typed_maturity_rate(pdf_path: str, page_nums: List[int],
                 rest = ["", ""]
             elif party_re and party_re.match(title):
                 name, rest = title[party_re.match(title).end():].strip(), ["", ""]
+            elif tail_wrap:
+                # Unum: identity and description columns both name the holding.
+                name, rest = title, ["", ""]
             elif tm:
                 name = title[:tm.start()].strip()
                 # "<maturity> <rate>", where the rate may be "VARIABLE RATE".
