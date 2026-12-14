@@ -2486,6 +2486,12 @@ PLAN_PARSERS = {
                       "row_type_overrides": [(r"^PARVUS\s+EUR\s+(?:LLL|MMM)\b|^HCIF\s+OFFSHORE\s+LP$"
                                               r"|^BIOTECHNOLOGY\s+VALUE\s+II\b", "Hedge Fund")],
                       "no_grand_total": True},
+    # Pipe Fitters' Retirement Fund, Local 597 2025 (ack 20261013104509NAL0004405154001):
+    # p.27 "Investment Summary" (partnerships $216,657,018 = cert JV; real estate,
+    # 103-12, CCTs by name) and its "Attached" lines itemized in the custodial
+    # statement's Detailed Holdings, pp.28-67 ($967,317,692) (2026-12-14).
+    "626105084-001": {"name": "Pipe Fitters' Retirement Fund, Local 597", "layout": "summary_statement",
+                      "start_heading": r"^Pipe\s+Fitters'\s+Retirement\s+Fund,\s+Local\s+597$"},
     # AFTRA Retirement Fund (FYE 2025-11-30): pp.21-31, AFM's columns less
     # collateral; partnership/joint venture = cert JV (2026-10-17).
     "136414972-001": {"name": "AFTRA Retirement Fund", "layout": "described_categories",
@@ -3499,6 +3505,35 @@ def _sa_join_split_amounts(line: str) -> str:
 
 
 _SA_PAGE_NUMBER_RE = re.compile(r"^\(\d+\)$")
+# summary_statement (Pipe Fitters' Retirement Fund, Local 597, 2026-12-14). A
+# one-page "Investment Summary" ("<name> <market value> <cost>" under category
+# headings, each closed by a bare subtotal) whose "Attached" lines stand for
+# the custodial statement's "Detailed Holdings" pages that follow it.
+_SS_SUMMARY_RE = re.compile(r"^Investment\s+Summary$", re.M)
+_SS_SUMMARY_COLUMNS_RE = re.compile(r"^Market\s+Value\s+Cost$")
+_SS_DETAIL_RE = re.compile(r"^Detailed\s+Holdings$", re.M)
+_SS_DETAIL_COLUMNS_RE = re.compile(r"^Description\s+Par\s+Price\s+Value\s+Cost\s+Gain/\(Loss\)\s+Income\s+Market$")
+_SS_DETAIL_END_RE = re.compile(r"^Total\s+Market\s+Value\s", re.M)
+_SS_AMT = r"(\(?-?[\d,]+\.\d\d\)?)"
+# "<description> <shares> <price> <market value> <cost> <gain> <income> [<yield>]"
+_SS_ITEM_RE = re.compile(r"^(.*?)\s+(-?[\d,]+\.\d{4})\s+([\d,]+\.\d+)\s+" + _SS_AMT + r"\s+" + _SS_AMT
+                         + r"\s+" + _SS_AMT + r"\s+" + _SS_AMT + r"(?:\s+-?\d*\.\d{4})?$")
+_SS_DETAIL_TOTAL_RE = re.compile(r"^Total\s+(.+?)\s+" + _SS_AMT + r"\s+" + _SS_AMT + r"\s+" + _SS_AMT
+                                 + r"\s+" + _SS_AMT + "$")
+# The statement's section headings -> asset_type; unlisted headings are group
+# headings ("Debt Securities") and carry no rows.
+_SS_DETAIL_TYPES = [
+    (r"^(?:U\s*S\s+Government\s+Obligations|Inflation\s+Index\s+Bonds|Mortgage\s+Backed\s+Securities|"
+     r"Collateralized\s+Mtg\s+Ob\w+|Asset\s+Back\s+Securities|Small\s+Business\s+Administration|"
+     r"Municipal\s+Obligations|Corporate\s+Bonds|Foreign\s+Bonds\s+and\s+Notes|Private\s+Placements)$", "Bond"),
+    (r"^Mutual\s+Funds\b", "Mutual Fund"),
+    (r"^(?:C\s*I\s*F\b|Closely\s+Held\b)", "Common/Collective Trust Fund"),
+    (r"^Other\s+Equity$", "Common Stock"),
+    (r"^Short\s+Term\s+Investments$", "Short-Term Investment Fund"),
+]
+# A statement line that continues the item above it with more of its name
+# ("FUND- INS PR 1,465,332.10"); dated/identifier lines do not.
+_SS_SKIP_CONT_RE = re.compile(r"^(?:DTD\b|Cusip:|Bank:|Ser\b|\d)", re.I)
 # sch_h_category (Liberty Mutual Retirement Benefit Plan, 2026-10-16).
 # Last line of every page's column header; holdings start below it.
 # year_end_package (SEIU Pension Plan Master Trust, 2026-10-17).
@@ -4416,6 +4451,23 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         if shc_no_total and run:
             return run
         return []
+    if layout == "summary_statement":
+        # The "Investment Summary" page carrying start_heading, then the run of
+        # "Detailed Holdings" pages to the one with "Total Market Value" (2026-12-14).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None:
+                    if _SS_SUMMARY_RE.search(text) and re.search(start_heading, text, re.I | re.M):
+                        start = page_num
+                        run.append(page_num)
+                    continue
+                if not _SS_DETAIL_RE.search(text):
+                    return []
+                run.append(page_num)
+                if _SS_DETAIL_END_RE.search(text):
+                    return run
+        return []
     if layout == "shares_value_cost":
         # Title and "No. of Fair" on every page: the run of such pages from start_heading's page.
         with pdfplumber.open(pdf_path) as pdf:
@@ -5041,6 +5093,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                         PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
     if layout == "summary_attached":
         return _parse_summary_attached(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "summary_statement":
+        return _parse_summary_statement(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_headings":
         return _parse_colon_headings(pdf_path, page_nums,
                                      PLAN_PARSERS.get(plan_id, {}).get("row_rounding", False),
@@ -12902,6 +12956,187 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
     grand_reconciled = False if unparsed or grand_total is None else (
         abs(summary["value"] + attached["value"] - grand_total[1])
         <= max(1.0, 0.5 * (summary["rows"] + attached["rows"])))
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": grand_reconciled}
+
+
+def _parse_summary_statement(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the summary_statement layout (Pipe Fitters 597,
+    2026-12-14). The first page is the "Investment Summary": category headings,
+    "<name> <market value> <cost>" rows, an "Attached <value> Attached" line (or
+    a "<heading> (attached) <value> Attached" line) standing for the statement,
+    and a bare "<value> [<cost>]" subtotal closing each category. The other pages
+    are the custodial statement's "Detailed Holdings", whose items print
+    "<description> <shares> <price> <market value> <cost> <gain> <income>" under
+    typed section headings with "Total <section> ..." lines, ending on "Total
+    Market Value". Summary rows take their heading's type (_TMR_ASSET_TYPES);
+    statement items take _SS_DETAIL_TYPES. Ties: each summary category's rows
+    and attached amount to its subtotal, each statement section to its total,
+    the statement to the summary's attached amounts, and the whole to the sum of
+    the summary's category amounts."""
+    options = options or {}
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if len(page_nums) < 2 or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for k, page_num in enumerate(page_nums):
+            lines = [l.strip() for l in _page_text(pdf.pages[page_num - 1], "summary_attached").splitlines()]
+            columns_re = _SS_SUMMARY_COLUMNS_RE if k == 0 else _SS_DETAIL_COLUMNS_RE
+            start = next((j + 1 for j, l in enumerate(lines) if columns_re.match(l)), None)
+            if start is None:
+                return None
+            bodies[page_num] = [_sa_join_split_amounts(l) if k == 0 else l for l in lines[start:] if l]
+
+    sections, unparsed, pages = [], [], []
+    attached_total = 0.0
+    summary_total = 0.0
+    detail_total = None
+    current = None   # summary category / statement section being filled
+
+    def new_section(heading, asset_type, kind):
+        section = {"heading": heading, "asset_type": asset_type, "partial": False, "rows": 0,
+                   "cost": 0.0, "value": 0.0, "subtotal": None, "kind": kind, "attached": 0.0}
+        sections.append(section)
+        return section
+
+    def summary_type(heading):
+        return next((label for pattern, label in _TMR_ASSET_TYPES if re.search(pattern, heading, re.I)), "")
+
+    for k, page_num in enumerate(page_nums):
+        mapped_rows = []
+        last_row = None
+        for line in bodies[page_num]:
+            if k == 0:
+                t2 = _trailing_nums(line.replace(" Attached", ""), 2) if line.endswith(" Attached") else None
+                if line.endswith(" Attached"):
+                    # "Attached <value> Attached" or "<heading> (attached) <value> Attached".
+                    m = re.match(r"^(.*?)\s*(\d[\d,]*)$", line[:-len(" Attached")])
+                    if not m:
+                        unparsed.append({"page_number": page_num, "line": line})
+                        continue
+                    head, value = m.group(1), _num(m.group(2))
+                    if head != "Attached":
+                        heading = re.sub(r"\s*\(attached\)$", "", head, flags=re.I)
+                        current = new_section(heading, summary_type(heading), "summary")
+                        current["subtotal"] = [None, value]
+                        summary_total += value
+                    elif current is None or current["subtotal"] is not None:
+                        unparsed.append({"page_number": page_num, "line": line})
+                        continue
+                    current["attached"] += value
+                    attached_total += value
+                    continue
+                if re.fullmatch(r"\d[\d,]*(?:\s+\d[\d,]*)?", line):
+                    if current is None or current["subtotal"] is not None:
+                        unparsed.append({"page_number": page_num, "line": line})
+                        continue
+                    nums = [_num(t) for t in line.split()]
+                    current["subtotal"] = [nums[1] if len(nums) > 1 else None, nums[0]]
+                    summary_total += nums[0]
+                    continue
+                t2 = _trailing_nums(line, 2)
+                if not t2 or not t2[0]:
+                    if t2 is None and not re.search(r"\d[\d,]{3,}", line):
+                        current = new_section(line, summary_type(line), "summary")
+                    else:
+                        unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                if current is None or current["subtotal"] is not None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                text, (value, cost) = t2
+                shares, section = "", current
+            else:
+                if detail_total is not None:
+                    break
+                tm = _SS_DETAIL_TOTAL_RE.match(line)
+                if tm:
+                    name, value, cost = tm.group(1), _num(tm.group(2)), _num(tm.group(3))
+                    if name == "Market Value":
+                        detail_total = value
+                    elif current is not None and current["kind"] == "detail" and current["heading"] == name \
+                            and current["subtotal"] is None:
+                        current["subtotal"] = [cost, value]
+                    last_row = None
+                    continue
+                im = _SS_ITEM_RE.match(line)
+                if im:
+                    if current is None or current["kind"] != "detail" or current["subtotal"] is not None:
+                        unparsed.append({"page_number": page_num, "line": line})
+                        continue
+                    text, shares, _, value, cost = im.groups()[:5]
+                    value, cost, section = _num(value), _num(cost), current
+                elif not re.search(r"\d", line):
+                    asset_type = next((label for pattern, label in _SS_DETAIL_TYPES
+                                       if re.search(pattern, line, re.I)), None)
+                    if asset_type is not None and not (current is not None and current["kind"] == "detail"
+                                                       and current["heading"] == line
+                                                       and current["subtotal"] is None):
+                        current = new_section(line, asset_type, "detail")
+                    last_row = None
+                    continue
+                else:
+                    # An item's second line: more of a fund's name before its accrued income.
+                    t1 = _trailing_nums(line, 1)
+                    if (last_row is not None and t1 and t1[0] and not _SS_SKIP_CONT_RE.match(t1[0])
+                            and last_row["asset_type"] in ("Mutual Fund", "Common/Collective Trust Fund")):
+                        last_row["investment_description"] += " " + t1[0]
+                    last_row = None
+                    continue
+            section["rows"] += 1
+            section["cost"] += cost or 0.0
+            section["value"] += value or 0.0
+            if not value:
+                continue
+            row = {
+                "issuer_name": "",
+                "investment_description": text,
+                "asset_type": section["asset_type"],
+                "asset_type_source": "heading",
+                "par_value": "",
+                "cost": _fmt(cost),
+                "current_value": _fmt(value),
+                "units_or_shares": _fmt(_num(shares)) if shares else "",
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": section["heading"],
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            }
+            mapped_rows.append(row)
+            last_row = row if k else None
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+
+    for section in sections:
+        sub = section["subtotal"]
+        if section["kind"] == "summary" and sub is None and section["rows"] == 1:
+            # A one-holding category prints no subtotal (103-12 Investment Entities).
+            summary_total += section["value"]
+        if section["kind"] == "summary":
+            section["cost_diff"] = None
+            section["value_diff"] = None if sub is None else section["value"] + section["attached"] - sub[1]
+        else:
+            section["cost_diff"] = None if sub is None else section["cost"] - sub[0]
+            section["value_diff"] = None if sub is None else section["value"] - sub[1]
+        tol = max(1.0, 0.5 * section["rows"])
+        section["reconciled"] = None if sub is None else (
+            abs(section["value_diff"]) <= tol and (section["cost_diff"] is None or abs(section["cost_diff"]) <= tol))
+        if section["kind"] == "detail" and sub is None:
+            section["reconciled"] = False
+    detail_value = sum(s["value"] for s in sections if s["kind"] == "detail")
+    if detail_total is None or abs(detail_value - detail_total) > 1.0 or abs(detail_total - attached_total) > 1.0:
+        unparsed.append({"page_number": page_nums[-1],
+                         "line": f"statement {detail_value:,.2f} / total {detail_total} / attached {attached_total:,.0f}"})
+    grand_total = [None, summary_total]
+    rows = sum(s["rows"] for s in sections)
+    grand_reconciled = False if unparsed else abs(sum(s["value"] for s in sections) - summary_total) <= max(1.0, 0.5 * rows)
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
 
