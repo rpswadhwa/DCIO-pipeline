@@ -2070,8 +2070,31 @@ PLAN_PARSERS = {
     "526132372-001": {"name": "National Electrical Annuity Plan", "layout": "bare_subtotals",
                       "start_heading": r"^Schedule\s*H\s*-\s*Line\s*4i\b"},
     # Dow: the first of two printed copies, pp.51-183 of the 2024 filing (2026-10-15).
+    # Dow 2025 (2026-12-14): pp.121-123 list "Value of Interest in Master Trusts", the
+    # plan's units in the Dow Retirement Group Trust sub-funds ("MFO DOW CHEM ABSOLUTE
+    # RETURN UNIT 12" $428.2M, "REAL ESTATE CORE OE FUNDS UNIT 16" $407.4M, "NON-CORE
+    # UNIT 17" $31.9M, ...). Untyped, the name rules sent them to alternatives beside the
+    # funds they hold (alt $3,723M vs cert alts $2,765M). Typed as trust units, the same
+    # rule as Union Carbide's, they stay out of alternatives. PDF-checked, this plan only.
     "381285128-001": {"name": "Dow Employees' Pension Plan", "layout": "nt_held_regions",
-                      "start_heading": r"^Schedule\s+of\s+Assets\s+Held\s+for\s+Investment\s+Purposes$"},
+                      "start_heading": r"^Schedule\s+of\s+Assets\s+Held\s+for\s+Investment\s+Purposes$",
+                      "row_asset_types": [(r"^MFO\s+DOW\b", "Common/Collective Trust Fund")]},
+    # Kirkland & Ellis LLP 2011 Retirement Plan 2025 (2026-12-14): one page, p.17 (printed
+    # again on p.30), every character flagged non-upright; identity and description in two
+    # columns, so the generic path kept only "KKR" as K-INFRA's name. Sections Money market
+    # fund / Mutual funds / Exchange traded funds / Hedge Funds tie, grand total $848,092,478.
+    # The four funds print under "Hedge Funds" and keep that type (printed type wins).
+    "361326630-006": {"name": "Kirkland & Ellis LLP 2011 Retirement Plan", "layout": "typed_maturity_rate",
+                      "start_heading": r"^Kirkland\s+&\s+Ellis\s+LLP\s+2011\s+Retirement\s+Plan$",
+                      "upright_chars": True, "tail_wrap": True,
+                      "headings": r"^(?:Cash\s+equivalents|Money\s+market\s+fund|Registered\s+investment\s+companies"
+                                  r"|Mutual\s+funds|Exchange\s+traded\s+funds|Hedge\s+Funds)$",
+                      "columns_re": r"^Lessor\s+or\s+Similar\s+Party\s+Rate\s+of\s+Interest,\s+Collateral,\s+Par\s+or\s+Maturity\s+Value\s+Cost\s+Value$",
+                      "grand_re": r"^Total\s+\$?\s*[\d,]+\s+\$?\s*[\d,]+$",
+                      "heading_asset_types": [(r"^Money\s+market\s+fund$", "Money Market Fund"),
+                                              (r"^Mutual\s+funds$", "Mutual Fund"),
+                                              (r"^Exchange\s+traded\s+funds$", "ETF"),
+                                              (r"^Hedge\s+Funds$", "Hedge Fund")]},
     # Union Carbide Employees' Pension Plan 2025: Northern Trust's held schedule for
     # account UCEPP, from p.49 (2026-12-12).
     # 2026-12-12: the "Value of Interest in Master Trusts" lines ("MFO DOW ... UNIT n") are the

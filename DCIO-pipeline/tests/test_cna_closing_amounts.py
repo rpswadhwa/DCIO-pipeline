@@ -28,8 +28,8 @@ def test_start_and_columns():
 
 def test_unum_tail_wrap_plan_only():
     # (2026-12-12) Unum 2025's names run on after the amounts; no other plan.
-    # Washington Gas 2025 added (2026-12-12).
-    assert sorted(p for p, o in sp.PLAN_PARSERS.items() if o.get("tail_wrap")) == ["530162882-001", "621598430-001"]
+    # Washington Gas 2025 added (2026-12-12). Kirkland & Ellis 2011 Retirement Plan added (2026-12-14).
+    assert sorted(p for p, o in sp.PLAN_PARSERS.items() if o.get("tail_wrap")) == ["361326630-006", "530162882-001", "621598430-001"]
     assert sp.PLAN_PARSERS["621598430-001"].get("headings")
 
 
