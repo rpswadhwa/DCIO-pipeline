@@ -2486,6 +2486,18 @@ PLAN_PARSERS = {
                       "row_type_overrides": [(r"^PARVUS\s+EUR\s+(?:LLL|MMM)\b|^HCIF\s+OFFSHORE\s+LP$"
                                               r"|^BIOTECHNOLOGY\s+VALUE\s+II\b", "Hedge Fund")],
                       "no_grand_total": True},
+    # Heating, Piping & Refrigeration Pension Fund 2025 (ack 20260615085504NAL0000727027001):
+    # p.21 lists the pooled funds by type label (reprinted p.432); stocks and bonds are
+    # on pp.22-431 in an unreadable (cid) font. Mutual fund BlackRock $105,642,568 =
+    # cert MF; JPMCB Special Situation Property Fund (printed "Mutual fund") is a JPMCB
+    # commingled trust: with it the CCTs are $458,992,036 = cert CIT. Alternatives
+    # $217,445,632 vs cert JV $229,592,474 (2026-12-14).
+    "521058013-001": {"name": "Heating, Piping & Refrigeration Pension Fund", "layout": "label_cost_value",
+                      "start_heading": r"^Heating,\s+Piping\s+&\s+Refrigeration\s+Pension\s+Fund$",
+                      "labels": {"Alternative": "Partnership Interest", "Mutual fund": "Mutual Fund",
+                                 "Common/Collective Trust": "Common/Collective Trust Fund"},
+                      "row_type_overrides": [(r"^JPMCB\s+Special\s+Situation\s+Property\s+Fund$",
+                                              "Common/Collective Trust Fund")]},
     # Union Pacific Corporation Master Retirement Trust 2025 (ack
     # 20261013102405NAL0003590001001): State Street's ERISA 5500 Position Appraisal,
     # pp.5-105, GRAND TOTALS $3,935,019,886.76. Its partnerships ($416.9M) are the
@@ -4480,6 +4492,15 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         if shc_no_total and run:
             return run
         return []
+    if layout == "label_cost_value":
+        # The one page carrying start_heading and the column header; the filing
+        # reprints it later, so the first copy is used (2026-12-14).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if _LCV_COLUMNS_RE.search(text) and re.search(start_heading, text, re.I | re.M):
+                    return [page_num]
+        return []
     if layout == "position_appraisal":
         # The run of "ERISA 5500 POSITION APPRAISAL" report pages carrying
         # start_heading, through the one printing "GRAND TOTALS" (2026-12-14).
@@ -5138,6 +5159,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                         PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
     if layout == "summary_attached":
         return _parse_summary_attached(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "label_cost_value":
+        return _parse_label_cost_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "position_appraisal":
         return _parse_position_appraisal(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "summary_statement":
@@ -13005,6 +13028,72 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
         <= max(1.0, 0.5 * (summary["rows"] + attached["rows"])))
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
+
+
+# label_cost_value (Heating, Piping & Refrigeration Pension Fund, 2026-12-14): one
+# page under "(b) Identity of issue (c) Description (d) Cost (e) Current value"
+# whose description is a type label.
+_LCV_COLUMNS_RE = re.compile(r"^\(b\)\s+Identity\s+of\s+issue\s+\(c\)\s+Description\s+\(d\)\s+Cost\s+\(e\)\s+Current\s+value$",
+                             re.M)
+
+
+def _parse_label_cost_value(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the label_cost_value layout (Heating, Piping &
+    Refrigeration Pension Fund 2025, 2026-12-14): rows "<issuer> <label> <cost>
+    <value>" where <label> is one of options["labels"] (label -> asset_type);
+    options["row_type_overrides"] retype single rows by issuer. No total is
+    printed, so grand_reconciled is None when every line parses."""
+    options = options or {}
+    labels = options.get("labels") or {}
+    overrides = [(re.compile(pat, re.I), label) for pat, label in options.get("row_type_overrides", [])]
+    row_re = re.compile(r"^(.*?)\s+(" + "|".join(re.escape(l) for l in labels) + r")\s+([\d,]+(?:\.\d\d)?)\s+([\d,]+(?:\.\d\d)?)$")
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    sections, unparsed, pages = {}, [], []
+    with pdfplumber.open(pdf_path) as pdf:
+        for page_num in page_nums:
+            if not 1 <= page_num <= len(pdf.pages):
+                return None
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((j + 1 for j, l in enumerate(lines) if _LCV_COLUMNS_RE.match(l)), None)
+            if start is None:
+                return None
+            mapped_rows = []
+            for line in lines[start:]:
+                if not line or re.fullmatch(r"\d{1,3}", line):
+                    continue
+                m = row_re.match(line)
+                if not m:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                issuer, label, cost, value = m.group(1), m.group(2), _num(m.group(3)), _num(m.group(4))
+                asset_type = next((t for pat, t in overrides if pat.search(issuer)), labels[label])
+                section = sections.setdefault(label, {"heading": label, "asset_type": labels[label], "partial": False,
+                                                      "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None,
+                                                      "cost_diff": None, "value_diff": None, "reconciled": None})
+                section["rows"] += 1
+                section["cost"] += cost or 0.0
+                section["value"] += value or 0.0
+                mapped_rows.append({
+                    "issuer_name": issuer,
+                    "investment_description": issuer,
+                    "asset_type": asset_type,
+                    "asset_type_source": "row" if asset_type == labels[label] else "plan_override",
+                    "par_value": "",
+                    "cost": _fmt(cost),
+                    "current_value": _fmt(value),
+                    "units_or_shares": "",
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": label,
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                })
+            pages.append({"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num, "mapped_rows": mapped_rows,
+                          "ocr_cells": [], "normalized_path": pdf_path})
+    return {"pages": pages, "sections": list(sections.values()), "unparsed": unparsed, "grand_total": None,
+            "grand_reconciled": False if unparsed or not sections else None}
 
 
 # position_appraisal (Union Pacific Corporation Master Retirement Trust, 2026-12-14):
