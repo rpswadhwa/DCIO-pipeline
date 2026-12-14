@@ -1177,6 +1177,11 @@ PLAN_PARSERS = {
     "130433120-001": {"name": "Hearst Corporation Master Trust for Pension and Profit Sharing Plans",
                       "layout": "detail_report",
                       "start_heading": r"^A\.\s*NON-INTEREST\s+BEARING\s+CASH$"},
+    # Daimler Trucks North America pension consolidation 2025 (ack
+    # 20261015155050NAL0008043377005): NA101E detail pp.2-58; F. TOTAL ASSETS
+    # $1,220,024,572.83 ties; partnerships $242,795,331.24 = cert JV (2026-12-14).
+    "930790608-009": {"name": "Daimler Trucks North America Pension Consolidation", "layout": "detail_report",
+                      "start_heading": r"^A\.\s*NON-INTEREST\s+BEARING\s+CASH$"},
     # MGB (Mass General Brigham): the whole held-at-end-of-year composite (2026-10-15).
     "043294527-004": {"name": "MGB ERISA Master Trust", "layout": "bny_h30t",
                       "start_heading": r"^INTEREST\s+BEARING\s+CASH$"},
