@@ -31,7 +31,8 @@ def test_hedge_fund_retype_is_name_specific():
 
 
 def test_only_uphs_uses_plan_only_options():
-    assert [pid for pid, o in sp.PLAN_PARSERS.items() if o.get("row_type_overrides")] == ["043574136-051"]
+    assert [pid for pid, o in sp.PLAN_PARSERS.items() if o.get("row_type_overrides")] == ["043574136-051",
+                                                                           "367045728-018"]  # Union Pacific Rialto LP (2026-12-14)
     assert [pid for pid, o in sp.PLAN_PARSERS.items()
             if o.get("layout") == "sch_h_category" and o.get("no_grand_total")] == ["043574136-051"]
 
