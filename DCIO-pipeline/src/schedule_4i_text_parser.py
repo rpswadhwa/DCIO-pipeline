@@ -1838,6 +1838,28 @@ PLAN_PARSERS = {
                           (r"^103-12", "103-12 Investment Entity"),
                           (r"^registered\s+investment\s+companies$", "Mutual Fund")]},
     # Kaleida Health Pension Growth Plan: pp.63-65 (KeyBank-certified). The
+    # Wells Fargo & Company Cash Balance Plan 2025 (ack 20260925130759NAL0018194162001,
+    # 2026-12-14): pp.24-129, "<category>:" headings nested under "Debt securities:",
+    # "Equity securities:" and "Other investments:" (skipped, with their totals). Real estate
+    # and timber $118.5M, venture capital and LPs $298.8M, hedge funds $43.4M as printed.
+    "410449260-001": {"name": "Wells Fargo & Company Cash Balance Plan", "layout": "colon_heading_totals",
+                      "start_heading": r"^WELLS\s+FARGO\s+&\s+COMPANY\s+CASH\s+BALANCE\s+PLAN$",
+                      "join_broken_groups": True, "totals_name_heading": True, "no_units": True,
+                      "skip_lines": r"^(?:Debt|Equity)\s+securities:$|^Other\s+investments:$"
+                                    r"|^Total\s+(?:debt|equity)\s+securities\s|^Total\s+other\s+investments\s"
+                                    r"|^(?:\d+\s+)?\(Continued\)$",
+                      "section_types": [
+                          (r"government\s+securities$", "Bond"),
+                          (r"^corporate\s+debt\s+instruments", "Bond"),
+                          (r"^state\s+and\s+municipal\s+securities$", "Bond"),
+                          (r"^common\s+stock$", "Common Stock"),
+                          (r"registered\s+investment\s+companies$", "Mutual Fund"),
+                          (r"collective\s+investment\s+funds$", "Common/Collective Trust Fund"),
+                          (r"^cash\s+and\s+cash\s+equivalents$", "Cash"),
+                          (r"^insurance\s+contracts$", "Insurance General Account"),
+                          (r"^real\s+estate\s+and\s+timber$", "Real Estate"),
+                          (r"^venture\s+capital\s+and\s+limited\s+partnerships$", "Partnership Interest"),
+                          (r"^hedge\s+funds$", "Hedge Fund")]},
     # certified JV ($571M) is the hedge fund, private equity, global equity and
     # fixed income funds together (2026-10-17).
     "161533232-001": {"name": "Kaleida Health Pension Growth Plan", "layout": "colon_heading_totals",
@@ -3613,7 +3635,10 @@ _CHT_COLUMNS_RE = re.compile(r"^\(a\)\s+\(b\)\s+Description\s+of\s+Investment\s+
                              r"Maturity\s+Value\s+Shares\s+Cost\s+Current\s+Value$"
                              # HP Inc. Master Trust (2026-12-12; "Matuity" as printed).
                              r"|^\(a\)\s+SECURITY\s+ID\s+Lessor,\s+or\s+Similar\s+Party\s+Collateral,\s+and\s+Par\s+"
-                             r"or\s+Matuity\s+Value\s+\(d\)\s+COST\s+VALUE$", re.M)
+                             r"or\s+Matuity\s+Value\s+\(d\)\s+COST\s+VALUE$"
+                             # Wells Fargo & Company Cash Balance Plan (2026-12-14).
+                             r"|^Identity\s+of\s+issuer,\s+borrower,\s+lessor,\s+or\s+similar\s+party\s+Ratings\s+value\s+"
+                             r"Cost\s+Current\s+value$", re.M)
 # HP Inc. Master Trust ends on "TOTAL DFE INVESTMENTS", with no grand total (2026-12-12).
 _CHT_LAST_PAGE_RE = re.compile(r"(?m)^TOTAL\s+DFE\s+INVESTMENTS\s+[\d,]+\s+[\d,]+$")
 _CHT_TOTAL_RE = re.compile(r"^Total(?:\s+(.+))?$", re.I)
@@ -3625,7 +3650,9 @@ _CHT_GRAND_RE = re.compile(r"(?m)^(?:Grand\s+Total\s+|Total\s+Investments\s+\(He
                            r"\$\s*[\d,]+\s+\$\s*[\d,]+$"
                            r"|^Total\s+investments\s+\$\s*\d[\d ,]*\s+\$\s*\d[\d ,]*$"
                            # Hess prints cents and no "$" (2026-12-12).
-                           r"|^Total\s+Investments\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}$")
+                           r"|^Total\s+Investments\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}$"
+                           # Wells Fargo Cash Balance Plan: "$" before the cost only (2026-12-14).
+                           r"|^Total\s+investments\s+\$\s*[\d,]+\s+[\d,]+$")
 _CHT_WRAPPED_RE = re.compile(r"\b(?:CUSIP|SEDOL):$")
 # A row's trailing "CUSIP: <id>" / "SEDOL: ^ <id>" (2026-10-20): moved to asset_identifier,
 # since the staging writer drops every name containing CUSIP/SEDOL as a continuation-line
@@ -9830,6 +9857,11 @@ def _parse_cusip_column_totals(pdf_path: str, page_nums: List[int], section_type
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
+def _norm_label(text: str) -> str:
+    """Lower-case label with dashes and spacing made uniform, for heading/total matching."""
+    return re.sub(r"\s+", " ", re.sub(r"\s*[\u2013\u2014\-\ufffd]\s*", "-", text)).strip().lower()
+
+
 def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_types=(),
                                 options: Optional[Dict] = None) -> Optional[Dict]:
     """parse_schedule_4i_pages for the colon_heading_totals layout. Every page
@@ -9868,7 +9900,16 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
       value_only_sections: regex of category names whose printed cost total is not the sum
         of its lines; they must tie on value only.
       no_grand: the schedule prints no grand total; grand_reconciled is None when every
-        category ties and nothing is unparsed, else False."""
+        category ties and nothing is unparsed, else False.
+      join_broken_groups (2026-12-14, Wells Fargo Cash Balance Plan): rejoin an amount split
+        inside a digit group ("1,02 7,301" = 1,027,301; "516,3 70" = 516,370). Only a token
+        whose last comma group is short is joined, and only when the result is a whole amount.
+      totals_name_heading (2026-12-14, Wells Fargo Cash Balance Plan): a "Total ..." line closes
+        the open category only when its label ends the heading ("Total interest in registered
+        investment companies" under "Value of interest in registered investment companies"), so
+        the bond row "TOTAL CAPITAL INTL SA ... 1,431,433 1,356,350" stays a row.
+      no_units (2026-12-14, Wells Fargo): the schedule has no units column, so a row is
+        "<description> <cost> <value>" even when the description ends in a number ("JUNE 2019")."""
     options = options or {}
     split_small = options.get("split_small_amounts", False)
     value_only_re = re.compile(options["value_only_lines"]) if options.get("value_only_lines") else None
@@ -9881,6 +9922,9 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
     join_next_re = re.compile(options["join_next"], re.I) if options.get("join_next") else None
     join_split = options.get("join_split_digits", False)
     join_lead = options.get("join_lead_digit", False)
+    join_broken = options.get("join_broken_groups", False)
+    totals_named = options.get("totals_name_heading", False)
+    no_units = options.get("no_units", False)
     row_rounding = options.get("row_rounding", False)
     units_word = options.get("units_word")
     cents = options.get("cents_amounts", False)
@@ -9941,6 +9985,10 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                 line = re.sub(r"(\d) (,\d{3})", r"\1\2", line)
             if join_lead:
                 line = re.sub(r"(?<![\d,.])(\d) (\d{0,2},\d{3})", r"\1\2", line)
+            if join_broken:
+                line = re.sub(r"(?<![\d,.])(\d{1,3}(?:,\d{3})*,\d{1,2}) (\d{1,2}(?:,\d{3})*)(?![\d,.])",
+                              lambda m: m.group(1) + m.group(2)
+                              if re.fullmatch(r"\d{1,3}(?:,\d{3})+", m.group(1) + m.group(2)) else m.group(0), line)
             if split_small:
                 line = re.sub(r"\s(\d{1,2}) (\d{1,2}) (\d{1,2}) (\d{1,2})$", r" \1\2 \3\4", line)
                 line = re.sub(r"\s-\s(\d{1,2}) (\d{1,2})$", r" - \1\2", line)
@@ -10003,7 +10051,9 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
                     close(*t3[1][1:])
                     continue
             if _CHT_TOTAL_RE.match(t2[0]) and is_open() and not wrapped and (
-                    totals_two or _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])):
+                    totals_two or _trailing_nums(clean, 3) is None or _CHT_DATED_TOTAL_RE.search(t2[0])) and (
+                    not totals_named or _norm_label(current["heading"]).endswith(
+                        _norm_label(_CHT_TOTAL_RE.match(t2[0]).group(1) or "\x00"))):
                 close(*t2[1])
                 continue
             if (t2[0] == "" or _CHT_GRAND_LABEL_RE.match(t2[0])) and not is_open() and not wrapped:
@@ -10012,7 +10062,7 @@ def _parse_colon_heading_totals(pdf_path: str, page_nums: List[int], section_typ
             if wrapped:
                 clean = " ".join(wrapped + [clean])
                 wrapped = []
-            t3 = _trailing_nums(clean, 3)
+            t3 = None if no_units else _trailing_nums(clean, 3)
             title, units, (cost, value) = (t3[0], t3[1][0], t3[1][1:]) if t3 else (t2[0], None, t2[1])
             # "*" marks a party in interest, "^" an investment the trustee does not certify.
             # UC Health prints "*, **" (party in interest, certified) (2026-12-11).
