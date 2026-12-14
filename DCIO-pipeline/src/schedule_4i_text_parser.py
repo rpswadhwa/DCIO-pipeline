@@ -2468,6 +2468,24 @@ PLAN_PARSERS = {
                                      "Common stock": "Common Stock", "Mutual Fund": "Mutual Fund",
                                      "Trust Fund": "Common/Collective Trust Fund", "Cash": "Cash"},
                       "wrap_strip": r"\s*Collective/Commingled$"},
+    # UPHS RAP Pool 2025 (ack 20260416091144NAL0018054241001): State Street's
+    # "Schedule H, Line 4i" on pp.11-12, the Schedule H category after each name
+    # (rate and maturity may follow it), no grand total. The print types the
+    # plan's hedge-fund interests "CORPORATE STOCKS - COMMON"; the user approved
+    # retyping Parvus European LLL/MMM, HCIF Offshore and Biotechnology Value II
+    # as hedge funds for this plan only. The long-only funds (Durable, Ichigo,
+    # Kingsway, Deccan, Velt, Spruce House, Amansa, Stockbridge) keep the
+    # printed type until parking-lot #16 (2026-12-14).
+    "043574136-051": {"name": "UPHS RAP Pool", "layout": "sch_h_category",
+                      "start_heading": r"^Plan\s+Name:\s+UPHS\s+RAP\s+Pool$",
+                      "categories": {"INTEREST BEARING CASH": "Short-Term Investment Fund",
+                                     "CORP. DEBT INSTR. - ALL OTHER": "Bond",
+                                     "CORPORATE STOCKS - COMMON": "Common Stock",
+                                     "PARTN./JOINT VENTURE INTERESTS": "Partnership Interest",
+                                     "REGISTERED INVESTMENT COMPANY": "Mutual Fund"},
+                      "row_type_overrides": [(r"^PARVUS\s+EUR\s+(?:LLL|MMM)\b|^HCIF\s+OFFSHORE\s+LP$"
+                                              r"|^BIOTECHNOLOGY\s+VALUE\s+II\b", "Hedge Fund")],
+                      "no_grand_total": True},
     # AFTRA Retirement Fund (FYE 2025-11-30): pp.21-31, AFM's columns less
     # collateral; partnership/joint venture = cert JV (2026-10-17).
     "136414972-001": {"name": "AFTRA Retirement Fund", "layout": "described_categories",
@@ -3632,7 +3650,9 @@ _SHC_COLUMNS_RE = re.compile(r"^\(a\)\s*maturity\s+value\s+interest,\s+collatera
                              r"|^par,\s+or\s+maturity\s+value$"
                              # Farmers Group, Inc. Employees' Pension Plan's (2026-10-17).
                              r"|^\(a\)\s+Party\s+Description\s+of\s+Investment\s+Interest\s+Maturity\s+"
-                             r"Value/Shares\s+Cost\s+Current\s+Value$", re.M)
+                             r"Value/Shares\s+Cost\s+Current\s+Value$"
+                             # UPHS RAP Pool 2025's (State Street) last header line (2026-12-14).
+                             r"|^Description\s+Date$", re.M)
 # UPMC's grand total is its value alone, on a line of its own; Paul Hastings'
 # prints cents and no "$".
 _SHC_GRAND_RE = re.compile(r"^Total\s+\$\s*\d[\d,]*\s+\$?\s*\d[\d,]*$|^\d{1,3}(?:,\d{3}){2,}$"
@@ -4342,6 +4362,9 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                          and o.get("layout") == layout and o.get("start_heading") == start_heading), {})
         if tmr_plan.get("columns_re"):
             header_re = re.compile(tmr_plan["columns_re"], re.I | re.M)
+        shc_no_total = layout == "sch_h_category" and any(
+            o.get("no_grand_total") for o in PLAN_PARSERS.values()
+            if o.get("layout") == layout and o.get("start_heading") == start_heading)
         with pdfplumber.open(pdf_path) as pdf:
             for page_num, page in enumerate(pdf.pages, start=1):
                 if tmr_upright:
@@ -4383,6 +4406,15 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                         m = re.search(r"\bPage\s+(\d+)\s+of\s+(\d+)$", text, re.M)
                         if m and m.group(1) == m.group(2):
                             return run
+                    # A sch_h_category plan printing no grand total (UPHS RAP Pool,
+                    # 2026-12-14): the run ends at the first page without the header,
+                    # or at the end of the PDF.
+                    if shc_no_total and page_num < len(pdf.pages):
+                        nxt = pdf.pages[page_num].extract_text() or ""
+                        if not header_re.search(nxt):
+                            return run
+        if shc_no_total and run:
+            return run
         return []
     if layout == "shares_value_cost":
         # Title and "No. of Fair" on every page: the run of such pages from start_heading's page.
@@ -9262,6 +9294,9 @@ def _parse_sch_h_category(pdf_path: str, page_nums: List[int], options: Optional
             if m:
                 title, category, cost, value = m.groups()
                 asset_type, source = categories[category], "row"
+                # A plan-only retype of a printed category (UPHS hedge funds, 2026-12-14).
+                asset_type = next((t for p, t in options.get("row_type_overrides", [])
+                                   if re.search(p, title.strip(), re.I)), asset_type)
                 if wrapped:
                     title, wrapped = wrapped + " " + re.sub(r"^\*\s*", "", title), ""
             elif "categories" in options and not _SHC_BARE_ROW_RE.match(clean):
@@ -9320,6 +9355,9 @@ def _parse_sch_h_category(pdf_path: str, page_nums: List[int], options: Optional
     grand_reconciled = False if unparsed or grand_total is None else (
         (grand_total[0] is None or abs(sum(s["cost"] for s in sections) - grand_total[0]) <= tol)
         and abs(sum(s["value"] for s in sections) - grand_total[1]) <= tol)
+    # A plan printing no grand total (UPHS RAP Pool, 2026-12-14): nothing to tie.
+    if options.get("no_grand_total") and grand_total is None:
+        grand_reconciled = None if not unparsed else False
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
 

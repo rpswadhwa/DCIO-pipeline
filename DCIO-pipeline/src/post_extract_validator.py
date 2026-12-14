@@ -223,6 +223,12 @@ MF_MMF_NAME_PLANS: Dict[str, str] = {
 # Index (refer to Exhibit K)" $274.7M. Exhibits F/K list public REIT shares; certified JV = $0.
 ALT_SKIP_NAME_PLANS: Dict[str, str] = {
     "130871985-005": r"(real estate investment trust|international real estate index).*exhibit [fk]\b",
+    # (2026-12-14) RTX Savings Plans Master Trust (4i pp.1-10) and John Hancock Pension Plan
+    # (pp.29-30, 127-128): "REAL ESTATE INV TRST" is the printed security-type column of listed
+    # REIT shares (American Tower, AvalonBay, Kilroy, CareTrust ...); the issuer sits in
+    # raw_sponsor_name. RTX 112 rows / $462.3M, John Hancock 7 rows / $2.2M left the alt table.
+    "132950148-001": r"^real estate inv trst$",
+    "383261832-003": r"^real estate inv trst$",
 }
 BAD_REFERENCE_COMPARISON_OVERRIDES = frozenset({
     ("20251010135251NAL0018754754001", "202777218-002"),
@@ -1882,6 +1888,61 @@ ALT_NON_HOLDING_REGEX = (
 )
 
 
+# Public / long-only fund lines that are not alternatives (2026-12-14, user-approved after the
+# DC alt-table review): listed real estate securities funds (Principal RE Securities SA-Z,
+# Cohen & Steers, DFA, Nuveen, DWS RREEF RE Securities), real estate index funds (Vanguard /
+# Fidelity / BlackRock RE index), real estate mutual-fund share classes (R6 / Admiral / Class I)
+# and Empower model portfolios. 2,025 rows / $1.70B on 2026-12-14 ($1.07B on latest DC filings).
+# Applied like ALT_NON_HOLDING_REGEX (final insert filter + guarded DELETE), on the lower-cased,
+# space-collapsed name. ALT_PUBLIC_FUND_PRIVATE_REGEX keeps private funds whose names share
+# the words: real estate secondaries abbreviated "SEC" (NB Real Estate Sec Opp, Partners Group
+# RE Sec 2009 LP), KKR RE Securities Dislocation co-invest, Starwood REIT class shares (BREIT).
+ALT_PUBLIC_FUND_REGEX = (
+    r"real\s*estate\s*sec(urities|s)?\b|\bre\s+secs?\b|cohen\s*&?\s*steers.*real\s*estate|"
+    r"real\s*estate.*cohen\s*&?\s*steers|real\s*estate\s+(idx|index)\b|\breit\s+(idx|index)\b|"
+    r"real\s*estate\b.*\b(r6|class\s+r\d|admiral|investor\s+shares|class\s+[aciy]|inst(l|itutional)?\s+(cl|class|shares))\b|"
+    r"\bempower\s+(conservative|moderate|aggressive|moderately\s+\w+)\s+model\b"
+)
+ALT_PUBLIC_FUND_PRIVATE_REGEX = (
+    r"dislo|opportunit|\bopp\b|co-?invest|secondar|\bsec\s+20\d\d|partners\s+group|ptnrs\s+gr|\bopco\b|"
+    r"\bl\.?\s?p\.?\s*$|\boff(shore)?\s+(fd|fund)|starwood|\bbreit\b|income\s+trust|recovery|non-?traded"
+)
+# TIAA Real Estate Account (2026-12-14, user-approved): a daily-valued, daily-liquid insurance
+# company separate account -- real estate exposure, but not a private fund. It stays in the alt
+# table under its own sub-class so consumers can include or exclude it; asset_class stays
+# 'Real Estate'. Matches every filer spelling ("TIAA REAL ESTATE POOLED", "TIAACREF TIAA REAL
+# ESTATE ACCOUNT NR", "COLLEGE RETIREMENT EQUITIES FUND ... TIAA REAL ESTATE") and the bare
+# "REAL ESTATE ACCOUNT" line (all 66 such rows are TIAA-sponsored). 1,557 rows / $8.74B.
+ALT_TIAA_RE_REGEX = (
+    r"\btiaa\b.*real\s*estate|\btiaa-?cref\b.*real\s*estate|tiaacref.*real\s*estate|^\s*real\s+estate\s+account\b"
+)
+ALT_TIAA_RE_SUBCLASS = "Daily-valued real estate account (TIAA)"
+
+
+def _alt_norm_name_sql(column: str = "raw_entity_name") -> str:
+    return f"regexp_replace(lower(coalesce({column}, '')), '\\s+', ' ')"
+
+
+def _alt_public_fund_sql(column: str = "raw_entity_name") -> str:
+    """True when the name is a public / long-only fund line (ALT_PUBLIC_FUND_REGEX)."""
+    n = _alt_norm_name_sql(column)
+    return (f"(regexp_like({n}, '{ALT_PUBLIC_FUND_REGEX}')"
+            f" AND NOT regexp_like({n}, '{ALT_PUBLIC_FUND_PRIVATE_REGEX}'))")
+
+
+def _alt_tiaa_subclass_update_sql(glue_db: str, target_table: str, ids: str) -> str:
+    """Give TIAA Real Estate Account rows their own sub-class (ALT_TIAA_RE_SUBCLASS). Runs after
+    the insert, so it also covers kept rows (schedule_d_move, overrides) for the acks."""
+    n = _alt_norm_name_sql()
+    return f"""
+        UPDATE {glue_db}.{target_table} SET asset_sub_class = '{ALT_TIAA_RE_SUBCLASS}'
+        WHERE ack_id IN ({ids})
+          AND regexp_like({n}, '{ALT_TIAA_RE_REGEX}')
+          AND NOT {_alt_public_fund_sql()}
+          AND coalesce(asset_sub_class, '') <> '{ALT_TIAA_RE_SUBCLASS}'
+    """
+
+
 def _alt_case_sql(value_index: int) -> str:
     """Build a CASE expression picking ALT_FUND_PATTERNS[*][value_index] for the
     first keyword (index 0) found in raw_entity_name. Generating all four CASEs
@@ -2130,6 +2191,7 @@ def _alt_route_delete_sql(glue_db: str, staging_table: str, target_table: str, i
             coalesce(classification_method, '') = ''
             OR regexp_like(classification_method, '{ALT_ROUTER_METHOD_REGEX}')
             OR regexp_like(lower(coalesce(raw_entity_name, '')), '{ALT_NON_HOLDING_REGEX}')
+            OR {_alt_public_fund_sql()}
             OR (concat(ack_id, '|', raw_entity_name) IN (
                     SELECT concat(ack_id, '|', raw_entity_name) FROM {glue_db}.{staging_table}
                     WHERE ack_id IN ({ids}))
@@ -2826,6 +2888,8 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
         LEFT JOIN llm_lookup l ON l.name_key = lower(trim(r.raw_entity_name))
         -- never a holding (repo / total / receivable / cash lines): ALT_NON_HOLDING_REGEX
         WHERE NOT regexp_like(lower(coalesce(r.raw_entity_name, '')), '{ALT_NON_HOLDING_REGEX}')
+        -- public / long-only fund lines (RE securities, RE index, share classes, models)
+          AND NOT {_alt_public_fund_sql("r.raw_entity_name")}
         -- Runs after the guarded DELETE, so the only rows left for these acks are
         -- ones the router can't regenerate; never insert a second copy of them.
         -- Keyed on name AND sponsor: boilerplate labels ("Partnership/joint
@@ -2869,6 +2933,7 @@ def _route_alternatives_chunk(glue_db: str, staging_table: str, target_table: st
         stmts = [
             _alt_route_delete_sql(glue_db, staging_table, target_table, ids),
             insert_sql,
+            _alt_tiaa_subclass_update_sql(glue_db, target_table, ids),
         ]
         for sql in stmts:
             qid = wr.athena.start_query_execution(sql=sql, database=glue_db, workgroup=wg, s3_output=s3)
