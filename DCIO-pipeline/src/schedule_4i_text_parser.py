@@ -838,6 +838,24 @@ def _section_type(section_types, heading):
 # notes: dated, plain-language caveats about the plan's data, kept here until
 # plan 360 has a place to show them (2026-10-15).
 PLAN_PARSERS = {
+    # Retirement Accumulation Plan for Partners of PwC, FY ending 2025-06-30 (2026-12-14, ack
+    # 20260414113312NAL0024321456001, p.17; p.41 is a reprint). Partnership interests
+    # $209,451,092 = cert JV; grand $2,385,031,098. Egerton Long Short B, printed under
+    # "Collective Trust/Hedge Funds", is the hedge fund that heading names (plan-only retype);
+    # the other funds there stay CIT.
+    "920400838-005": {"name": "Retirement Accumulation Plan for Partners of PwC",
+                      "layout": "heading_label_subtotals", "labelled_totals": True, "no_digit_join": True,
+                      "start_heading": r"^Retirement\s+Accumulation\s+Plan\s+for\s+Partners\s+of\s+PwC$",
+                      "columns_re": r"^\(a\)\s+Identity\s+of\s+Issue\s+Investment\s+Description\s+Cost\s+Current\s+Value$",
+                      "skip": r"^\*\s*A\s+party-in-interest\b|^\d{1,3}$",
+                      "row_labels": r"(?!)",
+                      "sections": [
+                          (r"Registered\s+Investment\s+Companies", "Mutual Fund"),
+                          (r"Collective\s+Trust/Hedge\s+Funds", "Common/Collective Trust Fund"),
+                          (r"Government\s+Securities\s+&\s+Other", "Bond"),
+                          (r"Partnership\s+Interests", "Partnership Interest"),
+                          (r"Futures", "Other Investments")],
+                      "row_asset_types": [(r"^EGERTON\s+EGERTON\s+LONG\s+SHORT\s+B\b", "Hedge Fund")]},
     # Carpenters Pension Trust Fund for Northern California, FY ending 2025-08-31
     # (2026-12-12, ack 20260615210612NAL0000516034003, pp.31-32). Limited partnerships
     # $783.9M = cert JV (the alt table held 3 rows / $435.0M). Typed by printed section;
@@ -4716,7 +4734,7 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     continue
                 start = start or page_num
                 run.append(page_num)
-                if _HLS_GRAND_RE.search(text):
+                if _HLS_GRAND_RE.search(text) or (hls.get("labelled_totals") and _HLS_LABELLED_GRAND_RE.search(text)):
                     return run
                 if len(run) > 40:
                     return []
@@ -11208,6 +11226,10 @@ def _parse_itemized_lp_summary(pdf_path: str, page_nums: List[int],
 _HLS_GRAND_RE = re.compile(r"^\$\s*([\d,]+)\s+\$\s*([\d,]+)$", re.M)
 _HLS_SUBTOTAL_RE = re.compile(r"^([\d,]+|-)\s+([\d,]+)$")
 _HLS_AMOUNTS = r"\s+\$?\s*(?P<cost>[\d,]+|-)\s+\$?\s*(?P<value>[\d,]+)$"
+# labelled_totals (PwC Retirement Accumulation Plan, 2026-12-14): "Total <section> <cost> <value>"
+# subtotals and a "Total $ <cost> $ <value>" grand total; the label is cut before matching.
+_HLS_LABELLED_GRAND_RE = re.compile(r"^Total\s+\$\s*[\d,]+\s+\$\s*[\d,]+$", re.M)
+_HLS_TOTAL_LABEL_RE = re.compile(r"^Total(?:\s+[A-Za-z][A-Za-z &/,.'-]*?)?\s+(?=\$|-\s|\d)")
 
 
 def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
@@ -11223,6 +11245,7 @@ def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
     skip_re = re.compile(options["skip"], re.I) if options.get("skip") else None
     heads = [(re.compile(r"^(?:" + pat + r")$", re.I), t) for pat, t in options["sections"]]
     row_re = re.compile(r"^(?P<name>.+?)\s+(?:" + options["row_labels"] + r")" + _HLS_AMOUNTS, re.I)
+    labelled = options.get("labelled_totals", False)
     row_types = options.get("row_asset_types", [])
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
@@ -11231,7 +11254,10 @@ def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
             return None
         bodies = {}
         for page_num in page_nums:
-            lines = [l.strip() for l in _csb_join(pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            # no_digit_join (PwC, 2026-12-14): whole-number coupons ("US TREASURY N/B 08/25 2
+            # 8,571,125") are not padding splits, so the text is read as printed.
+            raw = pdf.pages[page_num - 1].extract_text() or ""
+            lines = [l.strip() for l in (raw if options.get("no_digit_join") else _csb_join(raw)).splitlines()]
             head = next((j for j, l in enumerate(lines) if cols_re.match(l)), None)
             if head is None:
                 return None
@@ -11247,6 +11273,8 @@ def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
         for line in bodies[page_num]:
             if grand_total is not None:
                 continue
+            if labelled and not pending and _HLS_TOTAL_LABEL_RE.match(line):
+                line = line[_HLS_TOTAL_LABEL_RE.match(line).end():]
             g = _HLS_GRAND_RE.match(line)
             if g:
                 grand_total = [num(g.group(1)), num(g.group(2))]
@@ -11300,9 +11328,17 @@ def _parse_heading_label_subtotals(pdf_path: str, page_nums: List[int],
                 current["rows"] += 1
                 current["cost"] += cost
                 current["value"] += value
+                name = plain.group("name").strip()
+                if labelled:   # PwC (2026-12-14): "*" party-in-interest mark; plan row retypes
+                    name = name.lstrip("* ")
+                    asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)),
+                                      current["asset_type"])
+                else:
+                    asset_type = current["asset_type"]
                 mapped_rows.append({
-                    "issuer_name": plain.group("name").strip(), "investment_description": "",
-                    "asset_type": current["asset_type"], "asset_type_source": "section", "par_value": "",
+                    "issuer_name": name, "investment_description": "",
+                    "asset_type": asset_type,
+                    "asset_type_source": "row" if asset_type != current["asset_type"] else "section", "par_value": "",
                     "cost": _fmt(cost), "current_value": _fmt(value), "units_or_shares": "",
                     "asset_identifier": "", "interest_rate": "", "maturity_date": "",
                     "section_heading": current["heading"], "extraction_method": "sch4i_text",
