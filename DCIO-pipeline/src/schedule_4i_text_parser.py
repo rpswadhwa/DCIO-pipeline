@@ -1904,7 +1904,15 @@ PLAN_PARSERS = {
     # $410,009,000 + real estate equity funds $221,164,000 = cert JV $631M
     # (2026-10-17).
     "061059331-006": {"name": "Cigna Pension Plans Trust", "layout": "cusip_type_blocks",
-                      "start_heading": r"^NON-POOLED\s+SEPARATE\s+ACCOUNTS$", "amount_scale": 1000},
+                      "start_heading": r"^NON-POOLED\s+SEPARATE\s+ACCOUNTS$", "amount_scale": 1000,
+                      # 2025 (2026-12-14): SSGA "Intermed U.S. Credit Index NL F" is an SSGA
+                      # non-lending collective fund printed "COMMON STOCK" -> CIT (user: CITs
+                      # always in the CIT table). Plan-only.
+                      # JPMCB Strategic Property Fund is a bank collective trust (as Heating
+                      # Piping 521058013-001) -> CIT, not alt Real Estate.
+                      "row_asset_types": [(r"^INTERMED\s+U\.S\.\s+CREDIT\s+INDX\s+NL\s+F\b",
+                                           "Common/Collective Trust Fund"),
+                                          (r"^JP\s+MORGAN\s+SSPF$", "Common/Collective Trust Fund")]},
     # PepsiCo, Inc. Defined Benefit Master Trust: the rotated Northern Trust
     # statement pp.73-262 (pp.1-72 are 5% reports). Partnership/JV interests
     # $175.9M; Sch H's JV $555M also counts PRISA ($107.1M, a pooled separate
@@ -3693,8 +3701,11 @@ _CCT_GRAND_RE = re.compile(r"(?m)^TOTAL\s+INVESTMENTS\s+\$?\s*[\d,]+\s+\$?\s*[\d
 _CCT_TOTAL_RE = re.compile(r"^TOTAL\s+(.+)$", re.I)
 _CCT_CUSIP_RE = re.compile(r"^(?=[A-Z0-9]*\d)[A-Z0-9]{8,9}$")
 # cusip_type_blocks (Cigna Pension Plans Trust, 2026-10-17).
-_CTB_COLUMNS_RE = re.compile(r"^of\s+Party\s+Cusip#\s+Description\s+Cost\s+Value$", re.M)
-_CTB_TOTAL_RE = re.compile(r"^(?:\S{1,2}\s+)?total\b", re.I)
+_CTB_COLUMNS_RE = re.compile(r"^of\s+Party\s+Cusip#\s+Description\s+Cost\s+Value$"
+                             # 2025 filing (2026-12-14): "Identity Cusip# Description Cost Current".
+                             r"|^Identity\s+Cusip#\s+Description\s+Cost\s+Current$", re.M)
+# 2025 filing (2026-12-14): "SAPELDI Total Cigna Pension Intermediate ..." rollup.
+_CTB_TOTAL_RE = re.compile(r"^(?:\S{1,2}\s+|SAPELDI\s+)?total\b", re.I)
 _CTB_GRAND_RE = re.compile(r"(?m)^TOTAL\s+ASSETS\s+HELD\s+FOR\s+INVESTMENT\s+PURPOSES\b")
 _CTB_ROW_TYPES = [
     (r"SEC\s+PARTNERSHIPS", "Partnership Interest"),
@@ -5206,7 +5217,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                           PLAN_PARSERS.get(plan_id, {}).get("section_types", []))
     if layout == "cusip_type_blocks":
         return _parse_cusip_type_blocks(pdf_path, page_nums,
-                                        PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
+                                        PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1),
+                                        PLAN_PARSERS.get(plan_id, {}).get("row_asset_types", ()))
     if layout == "summary_attached":
         return _parse_summary_attached(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "label_cost_value":
@@ -10278,11 +10290,13 @@ def _parse_bold_heading_totals(pdf_path: str, page_nums: List[int], section_type
             "grand_total": grand_total, "grand_reconciled": grand_reconciled}
 
 
-def _parse_cusip_type_blocks(pdf_path: str, page_nums: List[int], scale: float = 1) -> Optional[Dict]:
+def _parse_cusip_type_blocks(pdf_path: str, page_nums: List[int], scale: float = 1,
+                             row_types=()) -> Optional[Dict]:
     """parse_schedule_4i_pages for the cusip_type_blocks layout. The first
     page must carry the column header.
     scale: rows' amounts are in this many dollars; totals reconcile as
-    printed."""
+    printed.
+    row_types: plan-only (pattern, asset_type) retypes by description."""
     pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     page_nums = sorted(set(page_nums))
     with pdfplumber.open(pdf_path) as pdf:
@@ -10390,6 +10404,9 @@ def _parse_cusip_type_blocks(pdf_path: str, page_nums: List[int], scale: float =
                         text = text[len(lead):].strip()
                         break
                 title = text
+                retype = next((t for pat, t in row_types if re.search(pat, title, re.I)), None)
+                if retype:
+                    asset_type, source = retype, "row"
             current["rows"] += 1
             current["cost"] += cost or 0.0
             current["value"] += value or 0.0
