@@ -2486,6 +2486,35 @@ PLAN_PARSERS = {
                       "row_type_overrides": [(r"^PARVUS\s+EUR\s+(?:LLL|MMM)\b|^HCIF\s+OFFSHORE\s+LP$"
                                               r"|^BIOTECHNOLOGY\s+VALUE\s+II\b", "Hedge Fund")],
                       "no_grand_total": True},
+    # Union Pacific Corporation Master Retirement Trust 2025 (ack
+    # 20261013102405NAL0003590001001): State Street's ERISA 5500 Position Appraisal,
+    # pp.5-105, GRAND TOTALS $3,935,019,886.76. Its partnerships ($416.9M) are the
+    # filing's JV $226.1M + 103-12 $190.7M; the one "REGISTERED INVESTMENT COMPANY"
+    # holding is Rialto Real Estate Fund III Debt LP, a partnership (2026-12-14).
+    "367045728-018": {"name": "Union Pacific Corporation Master Retirement Trust", "layout": "position_appraisal",
+                      "start_heading": r"^Union\s+Pacific\s+Corporation\s+Master\s+Retirement\s+Trust$",
+                      "fund_code_re": r"^UUP[A-Z]\b",
+                      "categories": {"INTEREST BEARING CASH": "Short-Term Investment Fund",
+                                     "CERTIFICATES OF DEPOSIT": "Short-Term Investment Fund",
+                                     "U.S. GOVERNMENT SECURITIES": "Bond",
+                                     "CORP. DEBT INSTR. - PREFERRED": "Bond",
+                                     "CORP. DEBT INSTR. - ALL OTHER": "Bond",
+                                     "CORPORATE STOCKS - PREFERRED": "Preferred Stock",
+                                     "CORPORATE STOCKS - COMMON": "Common Stock",
+                                     "PARTN./JOINT VENTURE INTERESTS": "Partnership Interest",
+                                     "REAL ESTATE-INCOME PRODUCING": "Real Estate",
+                                     "REAL ESTATE-NON INC. PRODUCING": "Real Estate",
+                                     "LOANS SECURED BY MTGES-RESID.": "Other",
+                                     "LOANS SECURED BY MTGES-COM'L": "Other",
+                                     "LOANS TO PARTIC. - MORTGAGES": "Other",
+                                     "LOANS TO PARTICIPANTS - OTHER": "Other",
+                                     "OTHER": "Other",
+                                     "COMMON/COLLECTIVE TRUSTS": "Common/Collective Trust Fund",
+                                     "POOLED SEPARATE ACCOUNTS": "Separate Account",
+                                     "103-12 INVESTMENTS": "103-12 Investment Entity",
+                                     "REGISTERED INVESTMENT COMPANY": "Mutual Fund",
+                                     "INSURANCE CO. GENERAL ACCOUNT": "Insurance General Account"},
+                      "row_type_overrides": [(r"^944WBZ000\s+RIALTO\s+REF\s+III\s+DEBT\s+LP\b", "Partnership Interest")]},
     # Pipe Fitters' Retirement Fund, Local 597 2025 (ack 20261013104509NAL0004405154001):
     # p.27 "Investment Summary" (partnerships $216,657,018 = cert JV; real estate,
     # 103-12, CCTs by name) and its "Attached" lines itemized in the custodial
@@ -4451,6 +4480,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
         if shc_no_total and run:
             return run
         return []
+    if layout == "position_appraisal":
+        # The run of "ERISA 5500 POSITION APPRAISAL" report pages carrying
+        # start_heading, through the one printing "GRAND TOTALS" (2026-12-14).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not re.search(start_heading, text, re.I | re.M):
+                    if run:
+                        return []
+                    continue
+                if not run and not _PA_TITLE_RE.search(text):
+                    continue
+                run.append(page_num)
+                if _PA_GRAND_RE.search(text):
+                    return run
+        return []
     if layout == "summary_statement":
         # The "Investment Summary" page carrying start_heading, then the run of
         # "Detailed Holdings" pages to the one with "Total Market Value" (2026-12-14).
@@ -5093,6 +5138,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
                                         PLAN_PARSERS.get(plan_id, {}).get("amount_scale", 1))
     if layout == "summary_attached":
         return _parse_summary_attached(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "position_appraisal":
+        return _parse_position_appraisal(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "summary_statement":
         return _parse_summary_statement(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_headings":
@@ -12956,6 +13003,147 @@ def _parse_summary_attached(pdf_path: str, page_nums: List[int], options: Option
     grand_reconciled = False if unparsed or grand_total is None else (
         abs(summary["value"] + attached["value"] - grand_total[1])
         <= max(1.0, 0.5 * (summary["rows"] + attached["rows"])))
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": grand_reconciled}
+
+
+# position_appraisal (Union Pacific Corporation Master Retirement Trust, 2026-12-14):
+# State Street's "ERISA 5500 POSITION APPRAISAL" composite report.
+_PA_TITLE_RE = re.compile(r"^ERISA\s+5500\s+POSITION\s+APPRAISAL$", re.M)
+_PA_GRAND_RE = re.compile(r"^GRAND\s+TOTALS\s", re.M)
+_PA_NUM = r"(-?[\d,]*\.\d+)"
+# "<units> <historic book cost> <5500 revalued cost> <market value> <gain/loss>"
+_PA_NUMS_RE = re.compile(r"^" + r"\s+".join([_PA_NUM] * 5) + "$")
+_PA_SKIP_RE = re.compile(r"^(?:CMOD\s+Page\s+\d+\s+of\s+\d+|EIN\s+\d\d-\d{7}/PN\s+\d{3}|\d{1,2}/\d{1,2}/\d{4}-\d{1,2}/\d{1,2}/\d{4}"
+                         r"|.*\bPAGE:\s+\d+|COMPOSITE\s+AS-OF\s+DATE:.*|ERISA\s+5500\s+POSITION\s+APPRAISAL"
+                         r"|THIS\s+IS\s+A\s+COMPOSITE\s+REPORT\s+FOR:|[-=\s]+|SECURITY\s+DESCRIPTION\s+HISTORIC\b.*"
+                         r"|FUND\s+UNITS\s+BOOK\s+COST\b.*|CATEGORY\s+BOOK\s+COST\b.*"
+                         r"|https?://\S+.*)$")
+
+
+def _parse_position_appraisal(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the position_appraisal layout (Union Pacific
+    Corporation Master Retirement Trust 2025, 2026-12-14). State Street's
+    composite "ERISA 5500 POSITION APPRAISAL": each 5500 category heading is
+    underlined with dashes; a holding prints "<security id> <description>", then
+    the composite "<units> <book cost> <revalued cost> <market value> <gain>"
+    line, then one such line per manager account ("<fund code> ..."), which are
+    skipped. A bare composite line with no holding before it closes the category.
+    The report ends with a category summary ("<CATEGORY> <units> ... ") and
+    "GRAND TOTALS". Holdings and the page title run across page breaks, so all
+    pages are read as one stream. Categories map through options["categories"];
+    options["row_type_overrides"] retype single holdings by description."""
+    options = options or {}
+    categories = {k.upper(): v for k, v in (options.get("categories") or {}).items()}
+    fund_code_re = re.compile(options.get("fund_code_re") or r"^$")
+    heading_re = re.compile(options.get("start_heading") or r"^$", re.I)
+    overrides = [(re.compile(pat, re.I), label) for pat, label in options.get("row_type_overrides", [])]
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    stream = []
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        for page_num in page_nums:
+            for line in (pdf.pages[page_num - 1].extract_text() or "").splitlines():
+                line = line.strip()
+                if line and not _PA_SKIP_RE.match(line) and not heading_re.match(line):
+                    stream.append((page_num, line))
+
+    sections, unparsed = [], []
+    rows_by_page = {p: [] for p in page_nums}
+    summary, grand_total = {}, None
+    current, pending, in_summary = None, None, False
+    for page_num, line in stream:
+        if in_summary:
+            m = re.match(r"^(.*?)\s+" + r"\s+".join([_PA_NUM] * 5) + "$", line)
+            if not m:
+                unparsed.append({"page_number": page_num, "line": line})
+                continue
+            if m.group(1) == "GRAND TOTALS":
+                grand_total = [_num(m.group(3)), _num(m.group(5))]
+                break
+            summary[m.group(1).upper()] = _num(m.group(5))
+            continue
+        if line.upper() in categories:
+            current = {"heading": line, "asset_type": categories[line.upper()], "partial": False, "rows": 0,
+                       "cost": 0.0, "value": 0.0, "subtotal": None}
+            sections.append(current)
+            pending = None
+            continue
+        if fund_code_re.match(line):
+            continue
+        m = _PA_NUMS_RE.match(line)
+        if m:
+            units, _, cost, value, _ = (_num(g) for g in m.groups())
+            if current is None:
+                unparsed.append({"page_number": page_num, "line": line})
+            elif pending is None:
+                if current["subtotal"] is not None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                current["subtotal"] = [cost, value]
+            else:
+                pp, text = pending
+                ident, _, desc = text.partition(" ")
+                asset_type = next((label for pat, label in overrides if pat.search(text)), current["asset_type"])
+                current["rows"] += 1
+                current["cost"] += cost or 0.0
+                current["value"] += value or 0.0
+                if value:
+                    rows_by_page[pp].append({
+                        "issuer_name": "",
+                        "investment_description": desc.strip() or ident,
+                        "asset_type": asset_type,
+                        "asset_type_source": "heading" if asset_type == current["asset_type"] else "plan_override",
+                        "par_value": "",
+                        "cost": _fmt(cost),
+                        "current_value": _fmt(value),
+                        "units_or_shares": _fmt(units),
+                        "asset_identifier": ident,
+                        "interest_rate": "",
+                        "maturity_date": "",
+                        "section_heading": current["heading"],
+                        "extraction_method": "sch4i_text",
+                        "page_number": pp,
+                        "row_id": len(rows_by_page[pp]) + 1,
+                    })
+                pending = None
+            continue
+        if re.match(r"^ASSET\s+UNITS\s+HISTORIC\b", line):
+            # The closing category summary.
+            in_summary = True
+            if pending is not None:
+                unparsed.append({"page_number": pending[0], "line": pending[1]})
+            pending = None
+            continue
+        if current is None:
+            continue   # the composite's account list before the first category
+        if pending is not None:
+            unparsed.append({"page_number": pending[0], "line": pending[1]})
+        pending = (page_num, line)
+
+    if pending is not None:
+        unparsed.append({"page_number": pending[0], "line": pending[1]})
+    for section in sections:
+        sub = section["subtotal"]
+        tol = max(1.0, 0.01 * section["rows"])
+        section["cost_diff"] = None if sub is None else section["cost"] - sub[0]
+        section["value_diff"] = None if sub is None else section["value"] - sub[1]
+        printed = summary.get(section["heading"].upper())
+        if sub is None:
+            # The last category runs straight into the summary without a total line.
+            section["reconciled"] = printed is not None and abs(section["value"] - printed) <= tol
+        else:
+            section["reconciled"] = (abs(section["value_diff"]) <= tol and abs(section["cost_diff"]) <= tol
+                                     and (printed is None or abs(printed - sub[1]) <= 1.0))
+        if not section["reconciled"]:
+            unparsed.append({"page_number": page_nums[-1],
+                             "line": f"{section['heading']}: {section['value']:,.2f} vs {sub} / summary {printed}"})
+    total = sum(s["value"] for s in sections)
+    grand_reconciled = (not unparsed and grand_total is not None
+                        and abs(total - grand_total[1]) <= max(1.0, 0.01 * sum(s["rows"] for s in sections)))
+    pages = [{"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": p, "mapped_rows": rows_by_page[p],
+              "ocr_cells": [], "normalized_path": pdf_path} for p in page_nums]
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
             "grand_reconciled": grand_reconciled}
 
