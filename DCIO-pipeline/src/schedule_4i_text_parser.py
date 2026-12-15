@@ -1227,6 +1227,29 @@ PLAN_PARSERS = {
                           (r"^Partnerships/Joint Ventures$", "Partnership Interest")],
                       # parent headings with no rows of their own
                       "group_headings": r"^(?:Cash And Equivalents|Mutual Funds|Miscellaneous)$"},
+    # (2026-12-15) Deloitte LLP Master Pension Trust 2025 (ack 20260316193605NAL0001929971001,
+    # pp.87-92): "[*] <name> $ <cost> <value>" rows to "Total Investments $ <cost> $ <value>";
+    # NO type is printed, so every row is typed by name here (user-approved option A: names
+    # decide, the big State Street / Goldman pooled funds stay CIT even though certified MF
+    # is $5.85B). A row no pattern matches stops the parse, so nothing lands untyped.
+    "276445994-005": {"name": "Deloitte LLP Master Pension Trust",
+                      "layout": "untyped_name_map",
+                      "start_heading": r"^Deloitte LLP Master Pension Trust$",
+                      "grand_re": r"^Total Investments \$ [\d,]+ \$ ([\d,]+)$",
+                      "name_types": [
+                          (r"^UNITED (?:STATES\b|\d)|^TENNESSEE \d", "Bond"),
+                          (r"^CDI CDX\b|^OIS SOFR\b", "Derivative"),
+                          (r"COMMITMENT TO PURCHASE|EXCESS CASH|CPM CASH", "Other Investments"),
+                          (r"ALEUTIAN|^ASIG INTERNATIONAL|^BLUECOVE|^BOLDHAVEN|^BP TRANSTREND|^CITADEL"
+                           r"|^GRAHAM GLOBAL|^HOLOCENE|^KING STREET|^LAURION|^NEW FFIO|^RUBRIC|^SCOPIA",
+                           "Hedge Fund"),
+                          (r"^PIMCO\b|^PGIM\b|^PRUDENTIAL LONG DUR|^FEDERATED HERMES|^DFA US SMALL"
+                           r"|^RBC EMERGING|^TEMPLETON FOREIGN|^DIAMOND HILL|^AMG GW|^HARDING LOEVNER"
+                           r"|^CAUSEWAY|^DWS RREEF|^INVESCO INTERNATIONAL|^T ROWE PRICE", "Mutual Fund"),
+                          (r"^STATE STREET\b|^GOLDMAN SACHS\b|^WELLINGTON\b|^IR&?M CORE BOND|^JENNISON GROWTH"
+                           r"|^ROBECO|^MARATHON|^NINETY ONE|^NEUBERGER|^PACIFIC ASSET|^STRATEGIC\b"
+                           r"|^BOSTON PARTNERS|^GLOBAL ALPHA|^FOCUSED INVESTORS|^INVESCO EQV",
+                           "Common/Collective Trust Fund")]},
     # (2026-12-15) Kelley Drye & Warren LLP Retirement Savings Plan 2025 (ack
     # 20261014180054NAL0006735827001, p.15): characters tilted ~1e-8 (read upright);
     # "[*] <name> <printed type> [$] <value>" rows to "Total Investments, at Fair Value".
@@ -5179,6 +5202,22 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                     if _UAD_GRAND_RE.search(text):
                         return run
         return []
+    if layout == "untyped_name_map":
+        # (2026-12-15) Deloitte: from the first page with the 4i title and start_heading to grand_re.
+        grand_re = next((o["grand_re"] for o in PLAN_PARSERS.values()
+                         if o.get("layout") == layout and o.get("start_heading") == start_heading), None)
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if start is None and _UNM_TITLE_RE.search(text) and re.search(start_heading, text, re.M):
+                    start = page_num
+                if start is not None:
+                    if not _UNM_TITLE_RE.search(text):
+                        return []
+                    run.append(page_num)
+                    if grand_re and re.search(grand_re, text, re.M):
+                        return run
+        return []
     if layout == "upright_typed_value":
         # (2026-12-15) Kelley Drye: from the title page (read upright) to the grand total.
         grand_re = next((o["grand_re"] for o in PLAN_PARSERS.values()
@@ -5551,6 +5590,8 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_summary_exhibit_funds(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "usbank_asset_detail":
         return _parse_usbank_asset_detail(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "untyped_name_map":
+        return _parse_untyped_name_map(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "upright_typed_value":
         return _parse_upright_typed_value(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "colon_dash_value":
@@ -11510,6 +11551,109 @@ def _parse_usbank_asset_detail(pdf_path: str, page_nums: List[int], options: Opt
     pages = [{"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": p, "mapped_rows": by_page[p],
               "ocr_cells": [], "normalized_path": pdf_path} for p in page_nums]
     return {"pages": pages, "sections": sections, "unparsed": [],
+            "grand_total": [None, grand], "grand_reconciled": ok}
+
+
+_UNM_TITLE_RE = re.compile(r"^Schedule H, Line 4i - Schedule of Assets \(Held at end of year\)$", re.M)
+_UNM_COLUMNS_RE = re.compile(r"^\(a\) Party Par or Maturity Value \(d\) Cost \(e\) Current Value$")
+_UNM_ROW_RE = re.compile(r"^(?:\*\s*)?(.*?)\s+\$\s+(.*)$")
+_UNM_TOK_RE = re.compile(r"^\(?\d{1,3}(?:,\d{3})*\)?$|^-$")
+
+
+def _unm_amounts(tail: str):
+    """"<cost> <value>" after the "$": "-" is zero, "( 1,722)" is negative, and a number the
+    print splits ("1 14,045,475") is rejoined where the join is a well-formed number.
+    None when the tail is not exactly two amounts."""
+    toks = re.sub(r"\(\s+", "(", tail).split()
+    while len(toks) > 2:
+        for i in range(len(toks) - 1):
+            joined = toks[i] + toks[i + 1]
+            if toks[i].isdigit() and _UNM_TOK_RE.match(joined):
+                toks[i:i + 2] = [joined]
+                break
+        else:
+            return None
+    if len(toks) != 2 or not all(_UNM_TOK_RE.match(t) for t in toks):
+        return None
+    return tuple(0.0 if t == "-" else (-1.0 if t.startswith("(") else 1.0) * float(t.strip("()").replace(",", ""))
+                 for t in toks)
+
+
+def _parse_untyped_name_map(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """(2026-12-15) untyped_name_map (plan-only, Deloitte 276445994-005): rows
+    "[*] <name> $ <cost> <value>" below the column header, no printed type; each row takes the
+    first matching options["name_types"] type. Any line that is not a row, or a row no pattern
+    types, returns None (never lands blank). Summed against grand_re's value."""
+    options = options or {}
+    name_types = [(re.compile(p), t) for p, t in options.get("name_types", [])]
+    grand_re = re.compile(options["grand_re"]) if options.get("grand_re") else None
+    if not name_types or grand_re is None:
+        return None
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    by_page = {p: [] for p in page_nums}
+    sections, grand = {}, None
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            start = next((i + 1 for i, l in enumerate(lines) if _UNM_COLUMNS_RE.match(l)), None)
+            if start is None:
+                return None
+            for t in lines[start:]:
+                if not t:
+                    continue
+                g = grand_re.match(t)
+                if g:
+                    grand = float(g.group(1).replace(",", ""))
+                    break
+                m = _UNM_ROW_RE.match(t)
+                amounts = _unm_amounts(m.group(2)) if m else None
+                if amounts is None:
+                    return None
+                name = m.group(1).strip()
+                asset_type = next((ty for pat, ty in name_types if pat.search(name)), "")
+                if not asset_type:
+                    return None
+                cost, value = amounts
+                sec = sections.setdefault(asset_type, {
+                    "heading": asset_type, "asset_type": asset_type, "partial": False, "rows": 0,
+                    "cost": 0.0, "value": 0.0, "subtotal": None, "cost_diff": None, "value_diff": None,
+                    "reconciled": None})
+                sec["rows"] += 1
+                sec["cost"] += cost
+                sec["value"] += value
+                if value:
+                    rows = by_page[page_num]
+                    rows.append({
+                        "issuer_name": "",
+                        "investment_description": name,
+                        "asset_type": asset_type,
+                        "asset_type_source": "plan_override",
+                        "par_value": "",
+                        "cost": _fmt(cost),
+                        "current_value": _fmt(value),
+                        "units_or_shares": "",
+                        "asset_identifier": "",
+                        "interest_rate": "",
+                        "maturity_date": "",
+                        "section_heading": "",
+                        "extraction_method": "sch4i_text",
+                        "page_number": page_num,
+                        "row_id": len(rows) + 1,
+                    })
+            if grand is not None:
+                break
+    if grand is None or not sections:
+        return None
+    total = sum(sec["value"] for sec in sections.values())
+    ok = abs(total - grand) <= 1.0
+    for sec in sections.values():
+        sec["reconciled"] = ok
+    pages = [{"pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": p, "mapped_rows": by_page[p],
+              "ocr_cells": [], "normalized_path": pdf_path} for p in page_nums]
+    return {"pages": pages, "sections": list(sections.values()), "unparsed": [],
             "grand_total": [None, grand], "grand_reconciled": ok}
 
 
