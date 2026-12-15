@@ -2650,6 +2650,38 @@ PLAN_PARSERS = {
                       "row_type_overrides": [(r"^PARVUS\s+EUR\s+(?:LLL|MMM)\b|^HCIF\s+OFFSHORE\s+LP$"
                                               r"|^BIOTECHNOLOGY\s+VALUE\s+II\b", "Hedge Fund")],
                       "no_grand_total": True},
+    # Lockheed Martin Corporation Master Retirement Trust 2025 (ack
+    # 20261015190306NAL0009770354001): pp.97-257, the Schedule H category after
+    # every name, then share/par, cost, value; no section or grand total. From
+    # p.204 a second account prints its own categories (Equity/Debt
+    # Instruments, Cash, Swap, Option, Futures, ForwardFX, CFD Synthetic Equity,
+    # MoneyMarket collateral). PARTNERSHIP/JOINT VENTURE INTEREST: 307 rows,
+    # $9,099,151,594 against cert JV $9,098.6M (2026-12-14).
+    "223546821-001": {"name": "Lockheed Martin Corporation Master Retirement Trust", "layout": "sch_h_category",
+                      "start_heading": r"^Lockheed\s+Martin\s+Corporation\s+Master\s+Retirement\s+Trust\s+"
+                                       r"Schedule\s+H,\s+Line\s+4i\b",
+                      "skip_lines": r"^Page\s+\d+\s+of\s+161$|^\*\s+Party\s+in\s+interest\s+for\s+which\s+a\s+"
+                                    r"statutory\s+exemption\s+exists$",
+                      "categories": {"PARTNERSHIP/JOINT VENTURE INTEREST": "Partnership Interest",
+                                     "CORPORATE STOCK - COMMON": "Common Stock",
+                                     "CORPORATE STOCK - PREFERRED": "Preferred Stock",
+                                     "CORPORATE DEBT INSTRUMENTS - PREFERRED": "Bond",
+                                     "CORPORATE DEBT INSTRUMENTS": "Bond",
+                                     "U. S. GOVERNMENT SECURITIES": "Bond",
+                                     "INTEREST-BEARING CASH": "Short-Term Investment Fund",
+                                     "COMMON/COLLECTIVE TRUST": "Common/Collective Trust Fund",
+                                     "REGISTERED INVESTMENT COMPANIES": "Mutual Fund",
+                                     "POOLED SEPARATE ACCOUNTS": "Separate Account",
+                                     "PARTICIPANT LOANS": "Participant Loans",
+                                     # Swaps, futures, repos, short sales, munis: typed by name.
+                                     "OTHER INVESTMENTS": "",
+                                     "Equity Instruments": "Common Stock", "Debt Instruments": "Bond",
+                                     "MoneyMarket": "Cash", "Cash": "Cash", "Swap": "Derivative",
+                                     "Option": "Derivative", "Futures": "Derivative", "ForwardFX": "Derivative",
+                                     "CFD Synthetic Equity": "Derivative"},
+                      # A short sale under OTHER INVESTMENTS that the name rule would call real estate.
+                      "row_type_overrides": [(r"^ALEXANDRIA\s+REAL\s+ESTATE\s+EQUITIE$", "Common Stock")],
+                      "no_grand_total": True},
     # Heating, Piping & Refrigeration Pension Fund 2025 (ack 20260615085504NAL0000727027001):
     # p.21 lists the pooled funds by type label (reprinted p.432); stocks and bonds are
     # on pp.22-431 in an unreadable (cid) font. Mutual fund BlackRock $105,642,568 =
@@ -3920,6 +3952,9 @@ _SHC_COLUMNS_RE = re.compile(r"^\(a\)\s*maturity\s+value\s+interest,\s+collatera
                              # Farmers Group, Inc. Employees' Pension Plan's (2026-10-17).
                              r"|^\(a\)\s+Party\s+Description\s+of\s+Investment\s+Interest\s+Maturity\s+"
                              r"Value/Shares\s+Cost\s+Current\s+Value$"
+                             # Lockheed Martin Corporation Master Retirement Trust 2025's (2026-12-14).
+                             r"|^\(a\)\s+\(c\)\s+Description\s+of\s+investment\s+including\s+maturity\s+date,.*"
+                             r"\sAsset\s+category\s+Share/Par\s+\(d\)\s+Cost\s+\(e\)\s+Current\s+value$"
                              # UPHS RAP Pool 2025's (State Street) last header line (2026-12-14).
                              r"|^Description\s+Date$", re.M)
 # UPMC's grand total is its value alone, on a line of its own; Paul Hastings'
@@ -9931,6 +9966,8 @@ def _parse_sch_h_category(pdf_path: str, page_nums: List[int], options: Optional
     options = options or {}
     row_types = options.get("row_asset_types", [])
     categories = options.get("categories", _SHC_CATEGORIES)
+    # A plan's own footer lines, dropped before rows are read (Lockheed's "Page 4 of 161").
+    skip_re = re.compile(options["skip_lines"]) if options.get("skip_lines") else None
     row_re = _SHC_ROW_RE
     if "categories" in options:
         row_re = re.compile(r"^(.+?)\s*(" + "|".join(sorted(map(re.escape, categories), key=len, reverse=True))
@@ -9947,7 +9984,7 @@ def _parse_sch_h_category(pdf_path: str, page_nums: List[int], options: Optional
             if start is None and k == 0:
                 return None
             bodies[page_num] = [l for l in lines[start or 0:] if l and not l.isdigit()
-                                and not _SHC_FOOTER_RE.match(l)]
+                                and not _SHC_FOOTER_RE.match(l) and not (skip_re and skip_re.match(l))]
 
     by_category, unparsed, pages = {}, [], []
     grand_total = None
