@@ -2673,8 +2673,10 @@ PLAN_PARSERS = {
                                      "REGISTERED INVESTMENT COMPANIES": "Mutual Fund",
                                      "POOLED SEPARATE ACCOUNTS": "Separate Account",
                                      "PARTICIPANT LOANS": "Participant Loans",
-                                     # Swaps, futures, repos, short sales, munis: typed by name.
-                                     "OTHER INVESTMENTS": "",
+                                     # Swaps, futures, repos, short sales, CDS, GICs, the Citibank loan,
+                                     # Enko/Iguazu: left as printed. Untyped, the short sales were guessed
+                                     # mutual fund downstream (nx4, 144 rows in the MF table).
+                                     "OTHER INVESTMENTS": "Other Investments",
                                      "Equity Instruments": "Common Stock", "Debt Instruments": "Bond",
                                      "MoneyMarket": "Cash", "Cash": "Cash", "Swap": "Derivative",
                                      "Option": "Derivative", "Futures": "Derivative", "ForwardFX": "Derivative",

@@ -28,7 +28,7 @@ def test_categories_plan_only():
     cats = OPTS["categories"]
     assert cats["PARTNERSHIP/JOINT VENTURE INTEREST"] == "Partnership Interest"
     assert cats["COMMON/COLLECTIVE TRUST"] == "Common/Collective Trust Fund"
-    assert cats["OTHER INVESTMENTS"] == ""
+    assert cats["OTHER INVESTMENTS"] == "Other Investments"  # never guessed MF downstream
     assert cats["CFD Synthetic Equity"] == "Derivative"
     assert OPTS["no_grand_total"] is True
     (pat, label), = OPTS["row_type_overrides"]
