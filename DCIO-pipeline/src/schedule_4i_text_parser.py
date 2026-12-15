@@ -784,7 +784,38 @@ grand total is printed: a row after the last TOTALS line (no shares) is its own
 one-row section. The registry's heading_asset_types type the sections. First seen
 on Airconditioning and Refrigeration Industry Retirement Trust Fund (ack
 20261013194110NAL0005476144001, pp.23-25): partnerships, hedge funds and private
-equity partnerships $130,241,163 = its certified JV.
+equity partnerships $130,241,163 = its certified JV. Plan options (2026-12-14,
+San Diego County Construction Laborers): extra_section_re (other header lines
+that name a section, "No. of Units 103-12 Investment Entities"), and
+one_row_sections (a one-row section without a TOTALS line reconciles anywhere,
+not only last: "Real Estate Related Investment") and row_asset_types (name
+retypes that win over the section's type).
+
+A fifty-ninth layout, "name_value_total" (2026-12-14), titled "Schedule H, Part
+IV, Line 4i - Schedule of Assets (Held at End of Year)" with a two-line column
+header ending "Lessor or Similar Party Value": one current-value column, rows
+"<name>[*] [$] <value>", amount-less lines either a registry heading
+(heading_asset_types / group_headings) or the first part of a wrapped name.
+"Total <heading> <value>" closes that heading's rows and must equal them;
+"Total investments [$] <value>" is the grand total, which every row must add up
+to. Rows are typed by row_asset_types (name), else their heading. First seen on
+TA Associates Profit Sharing Plan (2025, p.23): nine TA Investors / High Street
+LPs $261.2M plus Sirios and two small LPs; grand $734,454,984.
+
+A sixtieth layout, "units_mv_book_accrued" (2026-12-14), a custodian print
+titled "SCHEDULE H, LINE 4i-SCHEDULE OF ASSETS (HELD AT END OF YEAR)" with
+columns UNITS TICKER DESCRIPTION MARKET VALUE BOOK VALUE S&P MOODY ACCRUED
+INCOME FVML: rows "<units> [ticker] <name> <mv> <book> [ratings] <accrued>
+[level]", then name continuation lines, a nine-character id and the units
+again. Asset headings and industry sub-headings are bare capitals; each
+"TOTAL<HEADING> <mv> <book> <accrued>" line must equal its rows; "TotalFund"
+is followed by the spaced grand total. Default text runs words together, so
+names are taken from an x_tolerance=1 copy of the same line. Rows are typed by
+the plan's top_headings in printed order (a heading opens only as the next in
+the list, so "REALESTATE" as a stock industry never switches type), then by
+row_asset_types. misprints names printed totals that a later hand-typed cell
+left stale (different font in the PDF). First seen on Twin City Carpenters
+and Joiners Pension Fund (2025, pp.25-71, printed twice).
 
 Registered per plan, not per filing: PLAN_PARSERS is keyed by plan_master
 plan_id (EIN-PN), which stays fixed across years while ack_id and page
@@ -2329,6 +2360,86 @@ PLAN_PARSERS = {
                           (r"^Partnerships$|^Hedge\s+Funds$|^Private\s+Equity\s+Partnerships$", "Partnership Interest"),
                           (r"^Mutual\s+Funds?$", "Mutual Fund"),
                           (r"^Temporary\s+Cash", "Short-Term Investment Fund")]},
+    # San Diego County Construction Laborers' Pension Trust Fund 2025 (pp.20-25, same auditor
+    # print as Aircond). Private funds the filer lists under Common/Collective Funds are retyped
+    # for this plan only: Beach Point Dynamic Income Offshore (Hedge Fund) and Building for
+    # America Fund III (Partnership Interest); LPs $263.9M (incl. long-only Pzena/WCM and the
+    # BNYMM stock index fund) less Ullico $10.4M = cert JV $253.6M (2026-12-14).
+    "956090541-001": {"name": "San Diego County Construction Laborers' Pension Trust Fund",
+                      "layout": "shares_value_cost",
+                      "skip": r"^Globeflex\s+Capital\s+LP\s+-\s+Mi(?:d|cro)-Cap(?:\s+\(Continued\))?$"
+                              r"|^TOTALS\s+-\s+GLOBEFLEX\s+CAPITAL\s+LP\b|^Face$",
+                      "extra_section_re": r"^(?:No\.\s+of\s+Units|Value)\s+(.+?)(\s+\(Continued\))?$",
+                      "one_row_sections": True,
+                      "start_heading": r"^SAN\s+DIEGO\s+COUNTY\s+CONSTRUCTION\s+LABORERS",
+                      "heading_asset_types": [
+                          (r"^Common\s+Stocks$", "Common Stock"),
+                          (r"^Real\s+Estate\s+Related\s+Investment$", "Real Estate"),
+                          (r"^Common/Collective\s+Funds$", "Common/Collective Trust Fund"),
+                          (r"^Limited\s+Partnerships$", "Partnership Interest"),
+                          (r"^103-12\s+Investment\s+Entities$", "103-12 Investment Entity"),
+                          (r"^Short-Term\s+Investment\s+Funds$", "Short-Term Investment Fund")],
+                      "row_asset_types": [
+                          (r"^Beach\s+Point\s+Dynamic\s+Income\s+Offshore\s+Fund\b", "Hedge Fund"),
+                          (r"^Building\s+for\s+America\s+Fund\s+III$", "Partnership Interest")]},
+    # TA Associates Profit Sharing Plan 2025 (p.23): TA Investors / High Street LPs (printed
+    # with no heading) are Partnership Interest for this plan only; Sirios under Hedge Funds
+    # (2026-12-14).
+    "043205796-001": {"name": "TA Associates Profit Sharing Plan",
+                      "layout": "name_value_total",
+                      "start_heading": r"^TA\s+Associates\s+Profit\s+Sharing\s+Plan$",
+                      "group_headings": [r"Other\s+investments"],
+                      "heading_asset_types": [
+                          (r"Hedge\s+Funds", "Hedge Fund"),
+                          (r"Partnership\s+interests", "Partnership Interest")],
+                      "row_asset_types": [
+                          (r"^Participant\s+directed\s+brokerage\s+accounts$", "Self-Directed Brokerage Account"),
+                          (r"^TA\s+Investors\b.*\bL\.P\.$|^High\s+Street\s+Partners,\s+L\.P\.$", "Partnership Interest"),
+                          (r"^Notes\s+receivable\s+from\s+participants\b", "Participant Loans")]},
+    # Twin City Carpenters and Joiners Pension Fund 2025 (pp.25-71; printed again from p.107).
+    # Types and retypes tie to the audited statements (p.4) and NAV note (p.16): Mutual Funds
+    # $72,530,400 = AFL-CIO HIT; Collective Trust Funds $922,543,076 = CORPORATE BOND FUNDS less
+    # HIT and Ullico + EQUITY FUNDS + SSGA + BIT + MEPT; Pooled Separate Account $40,900,081 =
+    # Ullico; 103-12 $89,602,767 = Marathon; Offshore $86,838,464 = Brigade; LLC real estate
+    # $77,709,602 = Morgan Stanley Prime. NB Crossroads XXII (p.68) and Marathon (p.67) values
+    # were retyped in another font after printing: TOTALLIMITEDPARTNERSHIPS (and TotalFund)
+    # are $2,371,964 under the rows, Intl Equity's TOTALUNCLASSIFIED $47,700,000.29 over; the
+    # retyped values match the notes (NB XXII + XXIV = $75,760,925) (2026-12-14).
+    "416043137-001": {"name": "Twin City Carpenters and Joiners Pension Fund",
+                      "layout": "units_mv_book_accrued",
+                      "start_heading": r"^TWIN\s+CITY\s+CARPENTERS\s+AND\s+JOINERS\s+PENSION\s+FUND$",
+                      "top_headings": [
+                          ("SHORT TERM INVESTMENTS", "Short-Term Investment Fund"),
+                          ("MONEY MARKET ACCTS (OTHER)", "Short-Term Investment Fund"),
+                          ("US TREASURY OBLIGATIONS", "Bond"),
+                          ("MORTGAGE BACKED SECURITIES", "Bond"),
+                          ("CMO SECURITIES", "Bond"),
+                          ("MUNICIPAL OBLIGATIONS", "Bond"),
+                          ("CORPORATE BONDS", "Bond"),
+                          ("CORPORATE BOND FUNDS", "Common/Collective Trust Fund"),
+                          ("CONVERTIBLE CORPORATE BONDS", "Bond"),
+                          ("FOREIGN BONDS, NOTES & DEBENTURES", "Bond"),
+                          ("PREFERRED STOCK", "Preferred Stock"),
+                          ("CONVERTIBLE PREFERRED STOCK", "Preferred Stock"),
+                          ("COMMON STOCK", "Common Stock"),
+                          ("EQUITY FUNDS", "Common/Collective Trust Fund"),
+                          ("FOREIGN STOCK", "Common Stock"),
+                          ("INTL EQUITY FUNDS", "103-12 Investment Entity"),
+                          ("MUTUAL FUNDS", "Mutual Fund"),
+                          ("LIMITED PARTNERSHIPS", "Partnership Interest"),
+                          ("REAL ESTATE", "Real Estate"),
+                          ("REAL ESTATE FUND", "Real Estate")],
+                      "row_asset_types": [
+                          (r"^GPGXX\b", "Money Market Fund"),
+                          (r"^AFL-CIO HOUSING INVESTMENT TRUST$", "Mutual Fund"),
+                          (r"^ULLICO CASUALTY CO FIXED INCOME SEPARATE ACCOUNT J\b", "Separate Account"),
+                          (r"^ZVAY SSGA MSCI ACWI EX USA IMI NL FUND\b", "Common/Collective Trust Fund"),
+                          (r"^AFL-CIO BUILDING INVESTMENT TRUST FUND$", "Common/Collective Trust Fund"),
+                          (r"^MEPT PROPERTY TRUST$", "Common/Collective Trust Fund"),
+                          (r"^MORGAN STANLEY PRIME PROPERTY FUND$", "Real Estate"),
+                          (r"^BRIGADE CREDIT OFFSHORE FUND II\b", "Hedge Fund")],
+                      "misprints": {"LIMITEDPARTNERSHIPS": (2371964.0, True),
+                                    "INTLEQUITYFUNDS/UNCLASSIFIED": (-47700000.29, False)}},
     "560532129-002": {"name": "Employees' Retirement Plan of Duke University", "layout": "leading_shares",
                       "start_heading": r"^Short-term\s+investments$",
                       "fund_types": [(r"^Hedged\s+strategies$", "Hedge Fund"),
@@ -4595,6 +4706,37 @@ def find_schedule_4i_pages(pdf_path: str, start_heading: str, layout: str = "def
                 if _SS_DETAIL_END_RE.search(text):
                     return run
         return []
+    if layout == "units_mv_book_accrued":
+        # Title + plan name + DESCRIPTION header on each page: run to the "TotalFund" page
+        # (the first print only; the schedule may be attached twice).
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_UMBA_TITLE_RE.search(text) and _UMBA_COLUMNS_RE.search(text)
+                        and re.search(start_heading, text, re.M)):
+                    if start is not None:
+                        return []
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _UMBA_GRAND_RE.search(text):
+                    return run
+        return []
+    if layout == "name_value_total":
+        # Title + column header + plan name on each page: run to the "Total investments" page.
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                if not (_NVT_TITLE_RE.search(text) and _NVT_COLUMNS_RE.search(text)
+                        and re.search(start_heading, text, re.M)):
+                    if start is not None:
+                        return []
+                    continue
+                start = start or page_num
+                run.append(page_num)
+                if _NVT_GRAND_RE.search(text):
+                    return run
+        return []
     if layout == "shares_value_cost":
         # Title and "No. of Fair" on every page: the run of such pages from start_heading's page.
         with pdfplumber.open(pdf_path) as pdf:
@@ -5140,6 +5282,10 @@ def parse_schedule_4i_pages(pdf_path: str, page_nums: List[int], layout: str = "
         return _parse_described_categories(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "nt_cusip_columns":
         return _parse_nt_cusip_columns(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "units_mv_book_accrued":
+        return _parse_units_mv_book_accrued(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
+    if layout == "name_value_total":
+        return _parse_name_value_total(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "shares_value_cost":
         return _parse_shares_value_cost(pdf_path, page_nums, PLAN_PARSERS.get(plan_id, {}))
     if layout == "leading_shares":
@@ -8971,6 +9117,9 @@ def _parse_shares_value_cost(pdf_path: str, page_nums: List[int], options: Dict)
     heading_types = options.get("heading_asset_types", [])
     # options["skip"]: plan-only sub-label lines to drop (Aircond's "All Portfolios").
     skip_re = re.compile(options["skip"], re.I) if options.get("skip") else None
+    # Plan-only (San Diego Laborers 2025): header lines like "No. of Units 103-12 Investment
+    # Entities" also name a section (group 1 = section, group 2 = "(Continued)").
+    extra_section_re = re.compile(options["extra_section_re"]) if options.get("extra_section_re") else None
 
     def open_section(heading):
         label = next((lb for pattern, lb in heading_types if re.search(pattern, heading, re.I)), "")
@@ -8986,7 +9135,7 @@ def _parse_shares_value_cost(pdf_path: str, page_nums: List[int], options: Dict)
         for line in bodies[page_num]:
             if skip_re and skip_re.match(line):
                 continue
-            m = _SVC_SECTION_RE.match(line)
+            m = _SVC_SECTION_RE.match(line) or (extra_section_re.match(line) if extra_section_re else None)
             if m:
                 if not (m.group(2) and current is not None and current["heading"].lower() == m.group(1).lower()):
                     current = open_section(m.group(1))
@@ -9026,6 +9175,10 @@ def _parse_shares_value_cost(pdf_path: str, page_nums: List[int], options: Dict)
             if not value:
                 continue
             asset_type, source = current["asset_type"], "heading"
+            # Plan-only name retypes (San Diego Laborers 2025: Beach Point under Common/Collective).
+            row_type = next((t for pat, t in options.get("row_asset_types", []) if re.search(pat, title, re.I)), "")
+            if row_type:
+                asset_type, source = row_type, "row"
             if not asset_type:
                 asset_type = detect_asset_type(title)
                 source = "row" if asset_type else "none"
@@ -9057,11 +9210,328 @@ def _parse_shares_value_cost(pdf_path: str, page_nums: List[int], options: Dict)
         section["value_diff"] = None if sub is None else section["value"] - sub[1]
         if sub is None:
             # Only the closing one-row section prints no TOTALS line.
-            section["reconciled"] = None if section["rows"] == 1 and section is sections[-1] else False
+            section["reconciled"] = None if section["rows"] == 1 and (
+                section is sections[-1] or options.get("one_row_sections")) else False
         else:
             section["reconciled"] = abs(section["value_diff"]) <= 1.0 and abs(section["cost_diff"]) <= 1.0
     return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": None,
             "grand_reconciled": False if unparsed else None}
+
+
+# name_value_total (TA Associates Profit Sharing Plan, 2026-12-14).
+_NVT_TITLE_RE = re.compile(r"^Schedule H, Part IV, Line 4i\s*-\s*Schedule of Assets \(Held at End of Year\)$", re.M | re.I)
+_NVT_COLUMNS_RE = re.compile(r"^Lessor or Similar Party Value$", re.M | re.I)
+_NVT_GRAND_RE = re.compile(r"^Total investments \$?\s*([\d,]+)$", re.M | re.I)
+_NVT_ROW_RE = re.compile(r"^(.+?)\s+\$?\s*(\d{1,3}(?:,\d{3})*)$")
+_NVT_TOTAL_RE = re.compile(r"^Total\s+(.+?)\s+\$?\s*(\d{1,3}(?:,\d{3})*)$", re.I)
+_NVT_SKIP_RE = re.compile(r"^(?:\*\s*Party-in-interest\.?|\d{1,3})$", re.I)
+
+
+def _parse_name_value_total(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the name_value_total layout (see module
+    docstring). options: heading_asset_types [(pattern, asset_type)] and
+    group_headings [pattern] (untyped headings a Total line may close), both
+    matched on the whole line; row_asset_types [(pattern, asset_type)] matched
+    on the row name first."""
+    options = options or {}
+    heading_types = options.get("heading_asset_types", [])
+    group_res = [re.compile(p, re.I) for p in options.get("group_headings", [])]
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            lines = [l.strip() for l in (pdf.pages[page_num - 1].extract_text() or "").splitlines()]
+            head = next((j for j, l in enumerate(lines) if _NVT_COLUMNS_RE.match(l)), None)
+            if head is None or not any(_NVT_TITLE_RE.match(l) for l in lines[:head]):
+                return None
+            bodies[page_num] = [l for l in lines[head + 1:] if l and not _NVT_SKIP_RE.match(l)]
+
+    def heading_type(line):
+        for pattern, label in heading_types:
+            if re.fullmatch(pattern, line, re.I):
+                return label
+        return "" if any(g.fullmatch(line) for g in group_res) else None
+
+    # Open headings, outermost first: {"heading", "asset_type", "value"}.
+    open_heads, sections, unparsed, pages = [], [], [], []
+    pending, grand_total, total_value, n_rows = [], None, 0.0, 0
+    for page_num in page_nums:
+        mapped_rows = []
+        for line in bodies[page_num]:
+            if grand_total is not None:
+                continue
+            grand = _NVT_GRAND_RE.match(line)
+            if grand:
+                grand_total = [0.0, float(grand.group(1).replace(",", ""))]
+                continue
+            label = heading_type(line)
+            if label is not None and not pending:
+                # A typed heading after a typed sibling ("Partnership interests" after
+                # "Hedge Funds") replaces it; untyped group headings stay open.
+                while label and open_heads and open_heads[-1]["asset_type"]:
+                    open_heads.pop()
+                open_heads.append({"heading": line, "asset_type": label, "value": 0.0})
+                continue
+            total = _NVT_TOTAL_RE.match(line)
+            if total and not pending:
+                key = _norm_label(total.group(1))
+                idx = next((i for i in range(len(open_heads) - 1, -1, -1)
+                            if _norm_label(open_heads[i]["heading"]) == key), None)
+                if idx is None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                head = open_heads[idx]
+                sub = float(total.group(2).replace(",", ""))
+                sections.append({"heading": head["heading"], "asset_type": head["asset_type"], "partial": False,
+                                 "rows": 0, "cost": 0.0, "value": head["value"], "subtotal": [0.0, sub],
+                                 "cost_diff": None, "value_diff": head["value"] - sub,
+                                 "reconciled": abs(head["value"] - sub) <= 1.0})
+                del open_heads[idx:]
+                continue
+            row = _NVT_ROW_RE.match(line)
+            if not row:
+                pending.append(line)
+                continue
+            name = re.sub(r"\s*\*(?=\s|$)", "", " ".join(pending + [row.group(1)])).strip()
+            pending = []
+            value = float(row.group(2).replace(",", ""))
+            asset_type = next((t for pat, t in row_types if re.search(pat, name, re.I)), "")
+            source = "row"
+            if not asset_type:
+                asset_type = next((h["asset_type"] for h in reversed(open_heads) if h["asset_type"]), "")
+                source = "heading" if asset_type else "none"
+            for h in open_heads:
+                h["value"] += value
+            total_value += value
+            n_rows += 1
+            mapped_rows.append({
+                "issuer_name": "",
+                "investment_description": name,
+                "asset_type": asset_type,
+                "asset_type_source": source,
+                "par_value": "",
+                "cost": "",
+                "current_value": _fmt(value),
+                "units_or_shares": "",
+                "asset_identifier": "",
+                "interest_rate": "",
+                "maturity_date": "",
+                "section_heading": open_heads[-1]["heading"] if open_heads else "",
+                "extraction_method": "sch4i_text",
+                "page_number": page_num,
+                "row_id": len(mapped_rows) + 1,
+            })
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    for line in pending:
+        unparsed.append({"page_number": page_nums[-1], "line": line})
+    if grand_total is None:
+        unparsed.append({"page_number": page_nums[-1], "line": "no grand total"})
+        return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": None,
+                "grand_reconciled": False}
+    grand = {"heading": "Total investments", "asset_type": "", "partial": False, "rows": n_rows, "cost": 0.0,
+             "value": total_value, "subtotal": grand_total, "cost_diff": None,
+             "value_diff": total_value - grand_total[1], "reconciled": abs(total_value - grand_total[1]) <= 1.0}
+    sections.append(grand)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": bool(grand["reconciled"] and not unparsed and n_rows)}
+
+
+# units_mv_book_accrued (Twin City Carpenters Pension Fund, 2026-12-14).
+_UMBA_TITLE_RE = re.compile(r"^SCHEDULE H, LINE 4i.SCHEDULE OF ASSETS \(HELD AT END OF YEAR\)", re.M)
+_UMBA_COLUMNS_RE = re.compile(r"^(?:UNITS TICKER )?DESCRIPTION\b", re.M)
+_UMBA_GRAND_RE = re.compile(r"^TotalFund$", re.M)
+_UMBA_AMT = r"\d[\d,]*(?:\.\s?\d{1,2})?|\d[\d,]*\."
+_UMBA_ROW_RE = re.compile(
+    r"^(?P<units>\d[\d,]*(?:\.\d+)?)\s+(?P<name>\S.*?)\s+(?P<mv>" + _UMBA_AMT + r")\s+(?P<book>" + _UMBA_AMT + r")"
+    r"(?:\s+(?:[A-D][A-Da-d]{0,2}[0-9]?[+-]?|NR|WR))*\s+(?P<acc>-?" + _UMBA_AMT + r")(?:\s+[123])?$")
+_UMBA_TOTAL_RE = re.compile(r"^TOTAL(?P<h>[A-Z&,/()\-]+)\s+(?P<mv>" + _UMBA_AMT + r")\s+(?P<book>" + _UMBA_AMT
+                            + r")\s+(?P<acc>-?" + _UMBA_AMT + r")$")
+_UMBA_HEAD_RE = re.compile(r"^[A-Z][A-Z&,/()\-]+$")
+_UMBA_ID_RE = re.compile(r"^[A-Z0-9]{9}$")
+_UMBA_BARE_RE = re.compile(r"^-?[\d,]*\.?\d*$")
+# A sold holding's accrued dividend: "<ticker> <name> 0.00 0.00 <accrued> [level]", no units.
+_UMBA_ACCRUAL_RE = re.compile(r"^[A-Z][A-Z.]*\s+\S.*\s0\.00\s+0\.00\s+\d[\d,]*\.\d{2}(?:\s+[123])?$")
+
+
+def _umba_amount(text: str) -> float:
+    return float(re.sub(r"[,\s]", "", text).rstrip("."))
+
+
+def _umba_spaced(dense: str, spaced: str, start: int, end: int) -> str:
+    """dense[start:end] as printed in the spaced (x_tolerance=1) copy of the same line."""
+    pos = [i for i, ch in enumerate(spaced) if not ch.isspace()]
+    nonspace = start - dense[:start].count(" ") - dense[:start].count("\t")
+    count = len(re.sub(r"\s", "", dense[start:end]))
+    if re.sub(r"\s", "", spaced) != re.sub(r"\s", "", dense) or not count:
+        return dense[start:end]
+    return spaced[pos[nonspace]:pos[nonspace + count - 1] + 1]
+
+
+def _parse_units_mv_book_accrued(pdf_path: str, page_nums: List[int], options: Optional[Dict] = None) -> Optional[Dict]:
+    """parse_schedule_4i_pages for the units_mv_book_accrued layout (see module
+    docstring). options: top_headings [(HEADING, asset_type)] in printed order
+    (a heading opens only as the next one in that list, so the same word as an
+    industry sub-heading never switches type); row_asset_types [(pattern,
+    asset_type)] matched on the row name first; misprints {"TOP" or
+    "TOP/SUB": (amount, in_grand)}: printed TOTAL lines (keys without spaces)
+    whose rows exceed them by exactly that amount because a cell was retyped
+    after printing (PDF-checked), with in_grand saying whether the printed
+    TotalFund carries the same error."""
+    options = options or {}
+    tops = options.get("top_headings", [])
+    misprints = options.get("misprints", {})
+    row_types = options.get("row_asset_types", [])
+    pdf_stem = pdf_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    page_nums = sorted(set(page_nums))
+    with pdfplumber.open(pdf_path) as pdf:
+        if not page_nums or not all(1 <= p <= len(pdf.pages) for p in page_nums):
+            return None
+        bodies = {}
+        for page_num in page_nums:
+            page = pdf.pages[page_num - 1]
+            dense = [l.strip() for l in (page.extract_text() or "").splitlines()]
+            spaced = [l.strip() for l in (page.extract_text(x_tolerance=1) or "").splitlines()]
+            head = next((j for j, l in enumerate(dense) if _UMBA_COLUMNS_RE.match(l)), None)
+            if head is None or len(dense) != len(spaced):
+                return None
+            bodies[page_num] = list(zip(dense[head + 1:], spaced[head + 1:]))
+
+    sections, unparsed, pages = [], [], []
+    top_idx, top_section, stack = -1, None, []
+    rows_mv, grand_total, n_rows = [], None, 0
+    state, last = "post", None
+    for page_num in page_nums:
+        mapped_rows = []
+        lines = bodies[page_num]
+        for i, (line, sline) in enumerate(lines):
+            if grand_total is not None:
+                break
+            if line == "TotalFund" or line.startswith("TotalFund "):
+                nxt = re.sub(r"\s", "", lines[i + 1][0]) if i + 1 < len(lines) else ""
+                g = re.match(r"\d{1,3}(?:,\d{3})*\.\d{2}", nxt)
+                grand_total = [0.0, float(g.group(0).replace(",", ""))] if g else [0.0, None]
+                break
+            if re.fullmatch(r"\(\d+\)", line):
+                continue
+            total = _UMBA_TOTAL_RE.match(line)
+            if total:
+                state = "post"
+                h = total.group("h")
+                value = _umba_amount(total.group("mv"))
+                idx = next((ix for name, ix in reversed(stack) if name == h), None)
+                if idx is None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                got = sum(rows_mv[idx:])
+                diff = got - value
+                is_top = top_section is not None and h == top_section["key"]
+                key = h if is_top else f"{top_section['key'] if top_section else ''}/{h}"
+                ok = abs(diff) <= 1.0 or (key in misprints and abs(diff - misprints[key][0]) <= 1.0)
+                if is_top:
+                    top_section.update({"value": got, "subtotal": [0.0, value], "value_diff": diff, "reconciled": ok})
+                elif not ok:
+                    sections.append({"heading": h, "asset_type": "", "partial": False, "rows": len(rows_mv) - idx,
+                                     "cost": 0.0, "value": got, "subtotal": [0.0, value], "cost_diff": None,
+                                     "value_diff": diff, "reconciled": False})
+                continue
+            if _UMBA_ACCRUAL_RE.match(line):
+                last, state = None, "cont"
+                continue
+            row = _UMBA_ROW_RE.match(line)
+            if row:
+                if top_section is None:
+                    unparsed.append({"page_number": page_num, "line": line})
+                    continue
+                value = _umba_amount(row.group("mv"))
+                name = _umba_spaced(line, sline, row.start("name"), row.end("name"))
+                rows_mv.append(value)
+                top_section["rows"] += 1
+                n_rows += 1
+                last = {
+                    "issuer_name": "",
+                    "investment_description": name,
+                    "asset_type": top_section["asset_type"],
+                    "asset_type_source": "heading",
+                    "par_value": "",
+                    "cost": _fmt(_umba_amount(row.group("book"))),
+                    "current_value": _fmt(value),
+                    "units_or_shares": row.group("units"),
+                    "asset_identifier": "",
+                    "interest_rate": "",
+                    "maturity_date": "",
+                    "section_heading": top_section["heading"],
+                    "extraction_method": "sch4i_text",
+                    "page_number": page_num,
+                    "row_id": len(mapped_rows) + 1,
+                }
+                mapped_rows.append(last)
+                state = "cont"
+                continue
+            if state == "cont":
+                if _UMBA_ID_RE.match(line) and any(ch.isdigit() for ch in line):
+                    if last is not None:
+                        last["asset_identifier"] = line
+                    state = "post"
+                elif last is not None and not _UMBA_BARE_RE.match(line):
+                    last["investment_description"] += " " + sline
+                continue
+            if _UMBA_BARE_RE.match(line):
+                continue
+            if top_idx + 1 < len(tops) and line == re.sub(r"\s", "", tops[top_idx + 1][0]):
+                top_idx += 1
+                label, asset_type = tops[top_idx]
+                top_section = {"heading": label, "key": line, "asset_type": asset_type, "partial": False,
+                               "rows": 0, "cost": 0.0, "value": 0.0, "subtotal": None, "cost_diff": None,
+                               "value_diff": None, "reconciled": None}
+                sections.append(top_section)
+                stack = [(line, len(rows_mv))]
+                continue
+            if _UMBA_HEAD_RE.match(line):
+                stack.append((line, len(rows_mv)))
+                continue
+            if re.search(r"\d,\d{3}", line):
+                unparsed.append({"page_number": page_num, "line": line})
+        pages.append({
+            "pdf": pdf_path, "pdf_stem": pdf_stem, "page_number": page_num,
+            "mapped_rows": mapped_rows, "ocr_cells": [], "normalized_path": pdf_path,
+        })
+    total_value = sum(rows_mv)
+    # Row types match the whole name, continuation lines included.
+    for p in pages:
+        for r in p["mapped_rows"]:
+            asset_type = next((t for pat, t in row_types if re.search(pat, r["investment_description"], re.I)), "")
+            if asset_type:
+                r["asset_type"], r["asset_type_source"] = asset_type, "row"
+    # Top headings without their own TOTAL line: the value is the sum of their rows.
+    by_heading = {}
+    for p in pages:
+        for r in p["mapped_rows"]:
+            by_heading[r["section_heading"]] = by_heading.get(r["section_heading"], 0.0) + float(r["current_value"].replace(",", ""))
+    for s in sections:
+        if s.get("key") is not None and s["subtotal"] is None:
+            s["value"] = by_heading.get(s["heading"], 0.0)
+        s.pop("key", None)
+    if top_idx + 1 != len(tops):
+        unparsed.append({"page_number": page_nums[-1], "line": f"heading {tops[top_idx + 1][0]!r} not found"})
+    if grand_total is None or grand_total[1] is None:
+        unparsed.append({"page_number": page_nums[-1], "line": "no grand total"})
+        return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": None,
+                "grand_reconciled": False}
+    allowed = sum(amount for amount, in_grand in misprints.values() if in_grand)
+    diff = total_value - grand_total[1]
+    grand = {"heading": "TotalFund", "asset_type": "", "partial": False, "rows": n_rows, "cost": 0.0,
+             "value": total_value, "subtotal": grand_total, "cost_diff": None, "value_diff": diff,
+             "reconciled": abs(diff - allowed) <= 1.0}
+    sections.append(grand)
+    return {"pages": pages, "sections": sections, "unparsed": unparsed, "grand_total": grand_total,
+            "grand_reconciled": bool(grand["reconciled"] and not unparsed and n_rows)}
 
 
 def _parse_issuer_shares_category(pdf_path: str, page_nums: List[int]) -> Optional[Dict]:
