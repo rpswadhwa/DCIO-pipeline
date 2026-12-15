@@ -229,6 +229,14 @@ ALT_SKIP_NAME_PLANS: Dict[str, str] = {
     # raw_sponsor_name. RTX 112 rows / $462.3M, John Hancock 7 rows / $2.2M left the alt table.
     "132950148-001": r"^real estate inv trst$",
     "383261832-003": r"^real estate inv trst$",
+    # (2026-12-15) Cigna Pension Plan 2025 (cusip_type_blocks): notes printed in the
+    # corporate-debt blocks (BDC notes, PRISA LHC senior notes, infrastructure bonds),
+    # staged as bond, that the keyword/brand passes pulled into alt: 9 rows / $69.3M.
+    # User: fix for Cigna only.
+    "061059331-006": r"^(blackrock private credit fund|fidelity private credit fund s|"
+                     r"blackstone private credit fund|prisa lhc llc series [abj] senior|"
+                     r"apa infrastructure ltd series|arc infrastructure wa pty ltd|"
+                     r"newcastle coal infra\. grp\. ltd)$",
 }
 BAD_REFERENCE_COMPARISON_OVERRIDES = frozenset({
     ("20251010135251NAL0018754754001", "202777218-002"),
