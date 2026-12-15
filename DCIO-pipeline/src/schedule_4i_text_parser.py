@@ -2806,6 +2806,27 @@ PLAN_PARSERS = {
                       "skip_lines": r"^Investment\s+Manager\s+-\s|^Working\s+Account$",
                       "join_next": r"^(?:Total\s+)?U\.S\.\s+Government,\s+government\s+guaranteed\s+and$",
                       "group_totals": True},
+    # LIUNA Staff and Affiliates Pension Fund 2025: pp.25-41, LIUNA National's
+    # layout; its captions also print "Investment Management - J. P. Morgan" and
+    # a bare "Janus Capital Management, LLC". Limited partnerships and other
+    # investments $748,824,950 = cert JV; in it Globeflex's commingled trust and
+    # RCTS Emerging Markets Equity are collective trusts, the forward currency
+    # line a derivative, EnTrust Capital Diversified a hedge fund (2026-12-14).
+    "520743575-001": {"name": "LIUNA Staff and Affiliates Pension Fund", "layout": "typed_maturity_rate",
+                      "start_heading": r"^LIUNA\s+STAFF\s+AND\s+AFFILIATES\s+PENSION\s+FUND$",
+                      "skip_lines": r"^Investment\s+Manage(?:r|ment)\s+-\s|^Working\s+Account$"
+                                    r"|^Janus\s+Capital\s+Management,\s+LLC$",
+                      "join_next": r"^(?:Total\s+)?U\.S\.\s+Government,\s+government\s+guaranteed\s+and$",
+                      "group_totals": True,
+                      # The section heading is left untyped so its rows are typed one by one.
+                      "heading_asset_types": [(r"^Limited\s+partnerships\s+and\s+other\s+investments$", "")],
+                      "row_asset_types": [(r"^GLOBEFLEX\s+INT'L\s+ALL\s+CAP\s+COMMINGLED\s+TRUST\b",
+                                           "Common/Collective Trust Fund"),
+                                          (r"^RCTS\s+EMERGING\s+MARKETS\s+EQUITY\b", "Common/Collective Trust Fund"),
+                                          (r"^FORWARD\s+CURRENCY\s+DERIVATIVES\b", "Derivative"),
+                                          (r"^ENTRUST\s+CAPITAL\s+DIVERSIFIED\s+FUND\b", "Hedge Fund"),
+                                          # The rest of that section: no shares, four N/A columns.
+                                          (r"\sN/A\s+N/A\s+N/A\s+N/A\s", "Partnership Interest")]},
     # The Children's Hospital Corporation Pension Plan: pp.17-22, colon headings,
     # wrapped partnership names; limited partnerships = cert JV (2026-10-17).
     "042774441-001": {"name": "The Children's Hospital Corporation Pension Plan", "layout": "typed_maturity_rate",
