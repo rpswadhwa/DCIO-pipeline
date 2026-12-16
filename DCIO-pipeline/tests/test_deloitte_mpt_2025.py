@@ -33,6 +33,9 @@ def test_name_types_plan_only():
     assert typ("JP Morgan Chase ALEUTIAN FUND LTD") == "Hedge Fund"
     assert typ("PIMCO FDS LONG DUR CP BD") == "Mutual Fund"
     assert typ("AMG GW&K SMALL CAP CORE") == "Mutual Fund"
+    assert typ("CAUSEWAY INTERNATIONAL") == "Common/Collective Trust Fund"  # Schedule D says CIT
+    assert typ("PRUDENTIAL LONG DURATION") == "Common/Collective Trust Fund"
+    assert typ("INVESCO INTERNATIONAL") == "Common/Collective Trust Fund"
     assert typ("STATE STREET MSCI WORLD") == "Common/Collective Trust Fund"
     assert typ("GOLDMAN SACHS COLLECTIVE") == "Common/Collective Trust Fund"
     assert typ("IR&M CORE BOND FUND II") == "Common/Collective Trust Fund"

@@ -1243,9 +1243,13 @@ PLAN_PARSERS = {
                           (r"ALEUTIAN|^ASIG INTERNATIONAL|^BLUECOVE|^BOLDHAVEN|^BP TRANSTREND|^CITADEL"
                            r"|^GRAHAM GLOBAL|^HOLOCENE|^KING STREET|^LAURION|^NEW FFIO|^RUBRIC|^SCOPIA",
                            "Hedge Fund"),
-                          (r"^PIMCO\b|^PGIM\b|^PRUDENTIAL LONG DUR|^FEDERATED HERMES|^DFA US SMALL"
+                          # Schedule D lists Causeway, Prudential Long Duration, Invesco Intl and
+                          # T. Rowe Price EM as collective trusts (2026-12-15), so CIT, not MF
+                          (r"^CAUSEWAY|^PRUDENTIAL LONG DUR|^INVESCO INTERNATIONAL|^T ROWE PRICE",
+                           "Common/Collective Trust Fund"),
+                          (r"^PIMCO\b|^PGIM\b|^FEDERATED HERMES|^DFA US SMALL"
                            r"|^RBC EMERGING|^TEMPLETON FOREIGN|^DIAMOND HILL|^AMG GW|^HARDING LOEVNER"
-                           r"|^CAUSEWAY|^DWS RREEF|^INVESCO INTERNATIONAL|^T ROWE PRICE", "Mutual Fund"),
+                           r"|^DWS RREEF", "Mutual Fund"),
                           (r"^STATE STREET\b|^GOLDMAN SACHS\b|^WELLINGTON\b|^IR&?M CORE BOND|^JENNISON GROWTH"
                            r"|^ROBECO|^MARATHON|^NINETY ONE|^NEUBERGER|^PACIFIC ASSET|^STRATEGIC\b"
                            r"|^BOSTON PARTNERS|^GLOBAL ALPHA|^FOCUSED INVESTORS|^INVESCO EQV",
