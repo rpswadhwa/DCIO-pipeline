@@ -71,6 +71,7 @@ echo "[STEP 3] Running pipeline scoped to ${ACK_ID} with LLM_FULL_EXTRACT=1"
 SYNC_S3_INPUTS=0 \
 LLM_PAGE_OVERRIDES_FILE=llm_page_overrides.json \
 LLM_FULL_EXTRACT=1 \
+LLM_HTTP_TIMEOUT_S="${LLM_HTTP_TIMEOUT_S:-240}" \
 PYTHONPATH=. python3.11 -m src.run_pipeline || fail "run_pipeline.py failed"
 
 # (2026-10-21) One holding lives in one table (MF / CIT / alternatives); see src/dedup_alt_holdings.py.
