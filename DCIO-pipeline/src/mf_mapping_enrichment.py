@@ -47,6 +47,29 @@ DISPLAY_DIFFERS = (
 )
 
 
+# Built monthly by core-data-platform sec-fund-plan-output (fill_display_names); k = upper(trim(name)), iss = ISSUER.
+PAIR_TABLE = "fund_display_name_pair"
+ISSUER_EXPR = "coalesce(nullif(trim(m.normalized_sponsor_name), ''), nullif(trim(m.raw_sponsor_name), ''), '')"
+
+
+def pair_merge_sql(mf_db: str, mf_table: str, pair_db: str, scope: str = "") -> str:
+    """MERGE display_fund_name / name_source / fund_ticker from the (name, issuer) pair table."""
+    new_name = "coalesce(p.nm, trim(m.raw_entity_name))"
+    new_tk = "CASE WHEN p.nm IS NOT NULL THEN p.tk ELSE m.fund_ticker END"
+    return f"""
+        MERGE INTO {mf_db}.{mf_table} AS m
+        USING {pair_db}.{PAIR_TABLE} p
+        ON upper(trim(m.raw_entity_name)) = p.k AND {ISSUER_EXPR} = p.iss
+        WHEN MATCHED AND (
+          m.display_fund_name IS DISTINCT FROM {new_name} OR m.name_source IS DISTINCT FROM p.src
+          OR m.fund_ticker IS DISTINCT FROM {new_tk}
+        ){scope} THEN UPDATE SET
+          display_fund_name = {new_name},
+          name_source = p.src,
+          fund_ticker = {new_tk}
+        """
+
+
 def enrich_mf_classes(
     *,
     mf_db: str,
@@ -127,6 +150,11 @@ def enrich_mf_classes(
           {DISPLAY_SET}
         """
     _run_athena(merge_sql, mf_db, workgroup, s3_staging)
+
+    # 1b) (2026-12-29) display name per (filed name, issuer) - the same pair the fee / performance rows match on.
+    # A name held through different issuers shows each issuer's own matched fund ("500 Index Fund": Fidelity vs
+    # Vanguard); a pair the matcher could not match shows the filed name. Pairs not in the table keep step 1's result.
+    _run_athena(pair_merge_sql(mf_db, mf_table, mapping_db, scope), mf_db, workgroup, s3_staging)
 
     # 2) Insert unmapped names into mapping with PENDING_AI
     insert_sql = f"""
