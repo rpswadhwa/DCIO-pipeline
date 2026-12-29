@@ -28,17 +28,22 @@ def _ack_filter(ack_ids, alias="m"):
     if ack_ids is None:
         return ""
     ids = ", ".join("'" + str(a).replace("'", "''") + "'" for a in ack_ids)
-    return f" AND {alias}.ack_id IN ({ids})"
+    col = f"{alias}.ack_id" if alias else "ack_id"
+    return f" AND {col} IN ({ids})"
 
 
-# (2026-12-29) Ticker-only names (FXAIX, 1FXAIX): the monthly sec-fund-plan-output job puts the SEC fund name in
-# mapping.canonical_fund_name; this copies it to sec_fund_name and the ticker to fund_ticker. raw_entity_name (as filed)
-# is never changed. A name with no SEC name keeps whatever it has.
-TICKER_RE = "^[0-9]?[A-Za-z]{4}[Xx]$"
-SEC_NAME_SET = (
-    "sec_fund_name = coalesce(f.sec_name, m.sec_fund_name),\n"
-    "          fund_ticker = CASE WHEN f.sec_name IS NOT NULL AND regexp_like(trim(m.raw_entity_name), '" + TICKER_RE + "')\n"
-    "                             THEN upper(regexp_replace(trim(m.raw_entity_name), '^[0-9]', '')) ELSE m.fund_ticker END"
+# (2026-12-29) Display name: the monthly sec-fund-plan-output job puts the SEC fund name (+ share class) in
+# mapping.canonical_fund_name for names matched to one SEC fund by ticker / family+name, with canonical_name_source
+# (sec_ticker | sec_name) and canonical_ticker. Each load copies them to display_fund_name / name_source / fund_ticker;
+# every other name shows the filed name (name_source 'filed'). raw_entity_name (as filed) is never changed.
+DISPLAY_SET = (
+    "display_fund_name = coalesce(f.sec_name, trim(m.raw_entity_name)),\n"
+    "          name_source = CASE WHEN f.sec_name IS NOT NULL THEN coalesce(f.sec_src, 'sec_name') ELSE 'filed' END,\n"
+    "          fund_ticker = CASE WHEN f.sec_name IS NOT NULL THEN f.sec_ticker ELSE m.fund_ticker END"
+)
+DISPLAY_DIFFERS = (
+    "m.display_fund_name IS DISTINCT FROM coalesce(f.sec_name, trim(m.raw_entity_name)) OR "
+    "m.name_source IS DISTINCT FROM CASE WHEN f.sec_name IS NOT NULL THEN coalesce(f.sec_src, 'sec_name') ELSE 'filed' END"
 )
 
 
@@ -78,13 +83,15 @@ def enrich_mf_classes(
     # normalized key here, preferring an already-classified row over a
     # PENDING_AI placeholder.
     dedup_source = f"""
-        SELECT k, asset_class, asset_sub_class, sec_name
+        SELECT k, asset_class, asset_sub_class, sec_name, sec_src, sec_ticker
         FROM (
           SELECT
             lower(trim(raw_entity_name)) AS k,
             asset_class,
             asset_sub_class,
             max(nullif(trim(canonical_fund_name), '')) OVER (PARTITION BY lower(trim(raw_entity_name))) AS sec_name,
+            max(canonical_name_source) OVER (PARTITION BY lower(trim(raw_entity_name))) AS sec_src,
+            max(canonical_ticker) OVER (PARTITION BY lower(trim(raw_entity_name))) AS sec_ticker,
             row_number() OVER (
               PARTITION BY lower(trim(raw_entity_name))
               ORDER BY
@@ -104,7 +111,7 @@ def enrich_mf_classes(
         WHEN MATCHED AND TRUE{scope} THEN UPDATE SET
           asset_class = f.asset_class,
           asset_sub_class = f.asset_sub_class,
-          {SEC_NAME_SET}
+          {DISPLAY_SET}
         """
     else:
         missing = "(coalesce(m.asset_class, '') = '' OR coalesce(m.asset_sub_class, '') = '')"
@@ -113,11 +120,11 @@ def enrich_mf_classes(
         USING ({dedup_source}) f
         ON lower(trim(m.raw_entity_name)) = f.k
         WHEN MATCHED AND (
-          {missing} OR (f.sec_name IS NOT NULL AND m.sec_fund_name IS DISTINCT FROM f.sec_name)
+          {missing} OR {DISPLAY_DIFFERS}
         ){scope} THEN UPDATE SET
           asset_class = CASE WHEN {missing} THEN f.asset_class ELSE m.asset_class END,
           asset_sub_class = CASE WHEN {missing} THEN f.asset_sub_class ELSE m.asset_sub_class END,
-          {SEC_NAME_SET}
+          {DISPLAY_SET}
         """
     _run_athena(merge_sql, mf_db, workgroup, s3_staging)
 
@@ -133,6 +140,14 @@ def enrich_mf_classes(
       AND trim(m.raw_entity_name) <> ''{scope}
     """
     _run_athena(insert_sql, mf_db, workgroup, s3_staging)
+
+    # 3) Names with no mapping row yet show the filed name (2026-12-29)
+    fill_sql = f"""
+    UPDATE {mf_db}.{mf_table}
+    SET display_fund_name = trim(raw_entity_name), name_source = 'filed'
+    WHERE display_fund_name IS NULL AND raw_entity_name IS NOT NULL{_ack_filter(ack_ids, alias=None)}
+    """
+    _run_athena(fill_sql, mf_db, workgroup, s3_staging)
 
 
 def main():
