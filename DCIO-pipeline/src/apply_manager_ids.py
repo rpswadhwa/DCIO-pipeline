@@ -23,7 +23,11 @@ MAP_REFRESH_KEY = "sqls/0q4_manager_id_map_refresh.sql"
 SQL_KEYS = [
     "sqls/0q4a_manager_id_alt_redirect.sql",
     "sqls/0q4b_manager_id_cit.sql",
+    # (2026-12-30) same order as 5500-tables: series rule for non-firm labels ("Multi-Manager"), then CIT EIN/PN lookup
+    "sqls/0q4b1_manager_id_series_rule_cit.sql",
+    "sqls/0q4b2_manager_id_cit_by_dfe.sql",
     "sqls/0q4c_manager_id_mf.sql",
+    "sqls/0q4c1_manager_id_series_rule_mf.sql",
     "sqls/0q4d_manager_id_sch_a_sv.sql",
     "sqls/0q4e_manager_id_insurance.sql",
     "sqls/0q4f_manager_id_sv_unresolved.sql",
